@@ -1,0 +1,5 @@
+repository=https://github.com/MadsLorentzen/ai-job-search.git
+ref=master
+commit=83c788d779b74522bb346145ef675b984bf2d3f7
+nearest_tag=v1.7.3
+source_date=2026-10-27

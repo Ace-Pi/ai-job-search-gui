@@ -1,0 +1,126 @@
+# Local AI Job Search frontend
+
+The React/Vite frontend reads the existing tracker, saved vacancy JSON, company
+research, and application files through `tools/local_bridge.py`. The bridge
+serves the built UI and API from one loopback origin (`127.0.0.1:8765`).
+
+The frontend is portal-neutral. It displays vacancy records saved in
+`job_scraper/seen_jobs.json` by any compatible configured integration; it does
+not make provider API calls or require provider credentials. If no records are
+available, the interface points users to the original setup and add-portal
+instructions. GUI dependencies are installed separately with `npm install`;
+portal-specific dependencies and credentials remain optional and follow the
+chosen portal's upstream instructions.
+
+## Quick start
+
+Build the UI, start the bridge as a detached local service, and open the browser
+in Demo Mode:
+
+```bash
+python3 tools/start_local_frontend.py
+```
+
+Demo Mode reads only `demo-fixtures/`. It has fictional candidate and application
+records, is read-only, and rejects all workflow actions. To stop a service
+started by the launcher:
+
+```bash
+python3 tools/start_local_frontend.py --stop
+```
+
+The bridge runs independently of the browser. Its per-port runtime config, PID,
+and log are kept in the gitignored `workflow_runs/frontend/` directory, so
+services on different ports do not share PID files. A fresh installation starts
+in Demo Mode without Codex authentication. The selector reports the backend's
+authoritative mode and environment. Switching modes is a controlled service
+restart; it does not copy or merge data. Switching is refused while any
+workflow is queued, running, awaiting input, or awaiting approval. Interrupted
+work is never resumed automatically.
+
+## Live read-only mode
+
+Pass an explicit private workspace path to view its existing records:
+
+```bash
+python3 tools/start_local_frontend.py --mode live --workspace /path/to/private/ai-job-search
+```
+
+The workspace path and its environment label are trusted local launcher
+configuration. The browser can request only Demo or Live and cannot provide a
+filesystem path. To identify a disposable fictional integration workspace,
+configure that label explicitly:
+
+```bash
+python3 tools/start_local_frontend.py --mode live --workspace /path/to/disposable-fictional-workspace --workspace-environment test
+```
+
+The frontend labels this `Test workspace`; it never infers that label from the
+path or candidate/employer names. Test workspaces must be separate from the
+project/private workspace.
+
+Live read-only mode never writes tracker, vacancy, candidate-profile, or
+document files. If the workspace is configured but setup is incomplete, Live
+remains read-only and the frontend displays setup guidance. The Codex controller
+is not created until the existing canonical setup checks pass.
+
+## Live workflows
+
+The five action buttons are backed by the existing app-server controller in
+`tools/appserver_workflow.py` and the existing allowlisted Codex skills. To
+enable those actions against a configured private workspace:
+
+```bash
+python3 tools/start_local_frontend.py --mode live --workspace /path/to/private/ai-job-search --enable-workflows
+```
+
+On a new installation, Live mode also requires the existing AI Job Search
+setup to be complete. If setup is incomplete, the service can still open that
+configured workspace in read-only mode, explains what to do, and does not start
+the Codex controller. Completing setup and restarting enables the configured
+workflow preference. Demo mode never constructs a controller and rejects run,
+approval, and user-input APIs.
+
+The browser does not accept skill names, shell commands, or free-form execution
+requests. The API accepts only the five named actions with validated inputs,
+checks the loopback host and browser origin, and requires a random per-process
+action token. Every data, document, and workflow request is tied to the current
+bridge instance; stale requests are rejected after a mode restart. It exposes no
+arbitrary filesystem endpoint.
+
+Prepare Application starts with a read-only fit assessment and waits for an
+explicit, versioned business approval before drafting. It uses saved posting
+text when available, then a unique archived description, and falls back to the
+original posting URL. Outcome recording also shows a read-only proposal and
+waits for a separate approval before the tracker or archive can be changed.
+Native Codex tool approvals are displayed as their exact operation and remain
+separate. External submissions, employer contact, and persistent permissions
+are never approved by the controller.
+
+The Codex app-server executable is resolved from `PATH`. If your Codex
+installation is elsewhere, set `AI_JOB_SEARCH_CODEX_APP_SERVER` to the
+executable path before launching the service. Missing Codex disables workflow
+execution with a setup message; Demo and read-only Live remain available.
+
+Codex turn completion is reported as an event only; each workflow must pass its
+own required review and verification gates. The controller allows one active
+workflow. Its ignored `workflow_runs/appserver_ledger.json` stores bounded
+execution metadata, while inputs and results are kept under the ignored
+`workflow_runs/appserver_runs/` directory.
+
+## Development
+
+```bash
+npm install
+npm run dev
+```
+
+When using Vite, API requests are proxied to the loopback bridge. Start Demo
+Mode in another shell with `python3 tools/local_bridge.py --mode demo`; the
+browser still uses one origin. This direct development server has no trusted
+runtime configuration, so its mode selector is disabled. The development
+frontend is served from `http://127.0.0.1:5173`.
+
+The bridge only serves a frontend build inside this project, binds only to
+`127.0.0.1`, and uses the existing CSV/JSON/PDF/LaTeX files as canonical data.
+Generated build output and `node_modules/` are local development artifacts.
