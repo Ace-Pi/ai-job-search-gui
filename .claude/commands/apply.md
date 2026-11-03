@@ -16,6 +16,8 @@ This rule is the input side of the Step 3 Factual Grounding Audit, not a competi
 - Run the full verification checklist exactly once, at the end (Step 6). The reviewer focuses on content critique, not verification.
 - Step 5 (compile and inspect PDFs) is mandatory and non-skippable — page-break decisions are unpredictable, and source files that look fine often produce broken PDFs (orphaned entry titles, cover letters spilling to page 2, bullet fonts mismatching).
 
+**Execution limits and diagnostics:** At the beginning of a run, choose one unique `workflow_runs/<run-id>` directory (it is ignored by Git) and reuse it for every stage in this run. Use `python3 tools/workflow_budget.py start --run-dir workflow_runs/<run-id> --stage <stage>` before each expensive model stage: `apply-fetch`, `apply-evaluate`, `apply-draft-cv`, `apply-draft-letter`, and `apply-review`. At its end, call `finish` with `--status success` or `--status failure`; use `--output-bytes N --retries N` when those counts are measurable. Call `check` before moving to the next stage. The default budgets are 180, 300, 600, 600, and 300 seconds respectively; override with `--budget-seconds N` on the first call. If `check` reports `budget_exhausted` or `failure`, stop gracefully, report the stage and diagnostic path, and keep every generated file. These checkpoints cannot interrupt an in-flight model response; do not initiate another expensive operation after exhaustion.
+
 ---
 
 ## Step 0: Parse Input
@@ -243,15 +245,17 @@ After all edits are applied, the two files on disk are the final drafts.
 Use `<CV_COMPILE>` and `<COVER_COMPILE>` resolved in Step 2 (the active template's declared compile command, or the stock defaults below if no custom template is active):
 
 ```bash
-cd cv && lualatex -interaction=nonstopmode main_<company>_<role>.tex
-cd ../cover_letters && xelatex -interaction=nonstopmode cover_<company>_<role>.tex
+python3 tools/workflow_budget.py run --run-dir workflow_runs/<run-id> --stage apply-pdf-cv --cwd cv --expect cv/main_<company>_<role>.pdf --preserve cv/main_<company>_<role>.pdf -- lualatex -interaction=nonstopmode -halt-on-error main_<company>_<role>.tex
+python3 tools/workflow_budget.py run --run-dir workflow_runs/<run-id> --stage apply-pdf-letter --cwd cover_letters --expect cover_letters/cover_<company>_<role>.pdf --preserve cover_letters/cover_<company>_<role>.pdf -- xelatex -interaction=nonstopmode -halt-on-error cover_<company>_<role>.tex
 ```
+
+The runner records elapsed time, attempt count, retry count, output bytes and status in per-stage JSON. It saves complete combined output to numbered `.log` files and returns at most a short error excerpt. Defaults: 90 seconds per compile attempt, 300 seconds total per document stage, and **3 repair attempts after the initial compile**. Set `--attempt-seconds N`, `--budget-seconds N`, or `--max-repairs N` when needed. A failed or timed-out compile restores any PDF that existed before that attempt; source documents and other generated files remain in place. On `repair_limit` or `budget_exhausted`, stop this document stage and report the log path instead of starting another compile. For a custom template, pass its declared compiler and arguments after `--`, with its expected PDF in `--expect` and `--preserve`; do not switch toolchains. The runner does not interpret shell syntax in a custom command.
 
 - **Stock CV** uses **lualatex** — pdflatex fails on modern MiKTeX with fontawesome5 font-expansion errors. lualatex handles the same sources cleanly.
 - **Stock cover letter** uses **xelatex** — cover.cls requires fontspec.
 - **Custom template active:** run its declared `<CV_COMPILE>`/`<COVER_COMPILE>` command instead, substituting the actual filename for `<file>`. Never fall back to lualatex/xelatex when a custom template's compile command is a different toolchain (e.g. `typst compile`) — that command is what the manifest actually verified in `/add-template` Step 4.
 
-If either compile fails, fix the error and re-compile until clean.
+If either compile fails, inspect the concise error and full log only as needed, fix the source, and re-run within that stage's repair and time limits.
 
 ### 5b. Inspect layout
 
@@ -287,7 +291,7 @@ Then read both PDFs via the Read tool and verify:
 - [ ] Signature block visible, not cut off or pushed to a second page
 - [ ] Bullet list font matches surrounding body text (both should be Raleway-Medium)
 
-### 5c. Iterate until clean
+### 5c. Iterate within the stage limits
 
 If the layout has problems, edit the source files (`<CV_EXT>`/`<COVER_EXT>`) and recompile. Common fixes below are **LaTeX-specific** (stock templates, or a custom LaTeX template) — see `05-cv-templates.md` and `06-cover-letter-templates.md` for full details, and consult the active template's own manifest ("Known pitfalls") for a non-LaTeX toolchain:
 
@@ -297,7 +301,7 @@ If the layout has problems, edit the source files (`<CV_EXT>`/`<COVER_EXT>`) and
 - **Cover letter itemize breaks compile or uses wrong font:** close `\lettercontent{}` before the list, wrap the list in `{\raggedright\fontspec[Path = OpenFonts/fonts/raleway/]{Raleway-Medium}\fontsize{11pt}{13pt}\selectfont \begin{itemize}...\end{itemize}\par}`
 - **Cover letter spills to 2 pages:** trim using the same relevance-weighted logic. First cut: sentences that restate what a bullet already said. Second cut: a bullet that does not hit posting keywords. Last resort: a bullet that does hit posting keywords. Never reduce geometry or line spacing.
 
-Do not proceed to Step 6 until both PDFs pass inspection.
+Do not proceed to Step 6 until both PDFs pass inspection. If the budget or repair limit is reached, stop and report the unfinished validation while preserving the files.
 
 ### 5d. ATS & keyword verification (CV)
 

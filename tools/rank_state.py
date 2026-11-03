@@ -185,6 +185,8 @@ def cmd_candidates(args) -> int:
     selected, skipped_tracker = [], 0
     for key, entry in seen.items():
         status = entry.get("status")
+        if status == "rejected":
+            continue
         if args.all:
             if status == "skipped":
                 continue
@@ -330,6 +332,9 @@ def cmd_apply(args) -> int:
         entry = seen.get(key) if isinstance(key, str) else None
         if entry is None:
             errors.append({"key": key, "error": "no such key in seen_jobs.json"})
+            continue
+        if entry.get("status") == "rejected":
+            errors.append({"key": key, "error": "vacancy was rejected before this ranking result was applied"})
             continue
 
         # A missing status is a score, as it always was; a misspelt one is an

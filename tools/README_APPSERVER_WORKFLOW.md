@@ -45,13 +45,23 @@ available.
    archive written or retained. There is no submission or employer-contact
    endpoint.
 
-Native Codex approvals are separate from the business fit decision. The run
-response and event stream expose each pending request's exact app-server method
-and parameters. Post `approve` or `deny` to
+Native Codex approvals are separate from the business fit decision. Prepare
+Application runs each read, draft, and recording turn without per-operation
+prompts inside that phase's workspace sandbox. Its fit and drafting decisions
+remain explicit, while a command that needs privileges beyond the current
+sandbox is denied. Find Jobs and Rank Jobs also run without per-operation
+prompts inside their action-specific workspace sandbox. Their writable root for saved vacancy state is the
+`job_scraper` directory: app-server writable roots must be directories, and
+using the `seen_jobs.json` file itself causes protected mount setup to fail.
+An operation that needs to widen the sandbox is denied and the run fails with a
+diagnostic. Other workflows can expose pending native requests
+through the run response and event stream; post `approve` or `deny` to
 `/runs/{id}/approvals/{approvalId}`. Approvals are limited to one operation;
 session-wide and persistent policy changes are never issued. Unsupported or
 stale requests fail closed. Clear submission/contact requests and writes beyond
-the active phase's sandbox roots are denied.
+the active phase's sandbox roots are denied. If a run ends while a native or
+user-input request is pending, the request is discarded and recorded in the
+event history rather than left as an actionable card.
 
 Codex user-input callbacks are surfaced separately at
 `/runs/{id}/user-input/{requestId}`. This preserves the workflow's other user
@@ -97,15 +107,15 @@ run still owns the single active slot.
 Automated fixture tests exercise the approval, recovery, and API paths without
 live Codex turns or writes to candidate records. A controlled app-server run in
 a disposable fictional workspace exercised the frontend action, read-only fit
-assessment, explicit drafting approval, separate native tool approval,
-independent reviewer delegation, CV and cover-letter PDF compilation, required
-document checks, and drafted tracker/archive recording. The run completed with
-every required validation passing. Its fictional tracker row is `drafted`; no
-application was submitted and no employer was contacted. The workspace
-contained only fictional data and documents. Native approvals remain a
-separate explicit user decision. Before using a real workspace, confirm the
-local service is pointed at the intended private runtime workspace and keep
-workflow actions disabled until that configuration is verified.
+assessment, explicit drafting approval, native tool approval, independent
+reviewer delegation, CV and cover-letter PDF compilation, required document
+checks, and drafted tracker/archive recording. That historical run predates the
+current no-prompt policy for commands inside the apply phase sandbox. Its
+fictional tracker row is `drafted`; no application was submitted and no employer
+was contacted. The workspace contained only fictional data and documents. Fit
+approval remains an explicit user decision. Before using a real workspace,
+confirm the local service is pointed at the intended private runtime workspace
+and keep workflow actions disabled until that configuration is verified.
 
 If reviewer delegation or any required verifier is missing, the draft turn must
 report a failed or needs-attention result and the controller will not start the

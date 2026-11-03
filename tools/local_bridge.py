@@ -20,6 +20,7 @@ import re
 import secrets
 import signal
 import sys
+import tempfile
 import threading
 import time
 from datetime import date, datetime
@@ -463,6 +464,70 @@ class DataStore:
         self._snapshot: dict[str, Any] | None = None
         self._documents: dict[str, dict[str, Any]] = {}
         self._document_lock = threading.Lock()
+        self._vacancy_write_lock = threading.Lock()
+
+    def set_vacancy_disposition(self, vacancy_key: str, disposition: str) -> dict[str, str]:
+        """Soft-reject or restore one known vacancy without removing its history."""
+        if self.mode != "live":
+            raise PermissionError("Saved vacancies can only be changed in Live mode.")
+        if not isinstance(vacancy_key, str) or not vacancy_key or len(vacancy_key) > 300 or any(ord(char) < 32 for char in vacancy_key):
+            raise ValueError("vacancy_key is invalid")
+        if not isinstance(disposition, str) or disposition not in {"reject", "restore"}:
+            raise ValueError("disposition must be reject or restore")
+
+        state_dir = self.root / "job_scraper"
+        state_path = state_dir / "seen_jobs.json"
+        if state_dir.is_symlink() or state_path.is_symlink():
+            raise PermissionError("Saved vacancy data cannot be changed through a symbolic link.")
+        try:
+            state_dir.resolve(strict=True).relative_to(self.root.resolve(strict=True))
+        except (OSError, ValueError) as exc:
+            raise LookupError("Saved vacancy data is unavailable.") from exc
+
+        with self._vacancy_write_lock:
+            if not state_path.is_file() or state_path.is_symlink():
+                raise LookupError("Saved vacancy data is unavailable.")
+            try:
+                document = json.loads(state_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+                raise ValueError("Saved vacancy data is malformed or unavailable.") from exc
+            seen = document.get("seen") if isinstance(document, dict) and "seen" in document else document
+            if not isinstance(seen, dict):
+                raise ValueError("Saved vacancy data has an unsupported shape.")
+            entry = seen.get(vacancy_key)
+            if not isinstance(entry, dict):
+                raise LookupError("This vacancy is no longer saved. Refresh the page and try again.")
+
+            changed = False
+            if disposition == "reject":
+                if _text(entry.get("status")).casefold() != "rejected":
+                    entry["_ui_rejection_previous_status"] = _text(entry.get("status")) or "new"
+                    entry["status"] = "rejected"
+                    entry["_ui_rejected_at"] = datetime.now(ZoneInfo("UTC")).isoformat(timespec="seconds").replace("+00:00", "Z")
+                    changed = True
+            elif _text(entry.get("status")).casefold() == "rejected":
+                previous = entry.pop("_ui_rejection_previous_status", "new")
+                entry["status"] = previous if isinstance(previous, str) and previous else "new"
+                entry.pop("_ui_rejected_at", None)
+                changed = True
+
+            if changed:
+                descriptor, temporary = tempfile.mkstemp(dir=str(state_dir), prefix=".seen_jobs.", suffix=".tmp")
+                try:
+                    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                        json.dump(document, handle, ensure_ascii=False, indent=2)
+                        handle.write("\n")
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    os.replace(temporary, state_path)
+                except BaseException:
+                    Path(temporary).unlink(missing_ok=True)
+                    raise
+
+                with self._document_lock:
+                    self._snapshot = None
+                    self._documents = {}
+            return {"vacancy_key": vacancy_key, "disposition": "rejected" if _text(entry.get("status")).casefold() == "rejected" else "current"}
 
     def snapshot(self, *, refresh: bool = False) -> dict[str, Any]:
         with self._document_lock:
@@ -759,7 +824,7 @@ def make_handler(store: DataStore, web_root: Path, *, controller=None, action_to
         raise ValueError("The frontend build root must remain inside the project directory.") from exc
 
     class Handler(BaseHTTPRequestHandler):
-        server_version = "AIJobSearchReadOnly/1.0"
+        server_version = "AIJobSearchLocal/1.1"
 
         def log_message(self, format: str, *args: Any) -> None:
             # Requests contain only route IDs and never document contents.
@@ -826,6 +891,22 @@ def make_handler(store: DataStore, web_root: Path, *, controller=None, action_to
             provided = self.headers.get("X-Mode-Token", "")
             if not provided or not hmac.compare_digest(provided, getattr(self.server, "mode_token", "")):
                 self._json(403, {"error": "The local mode-switch token is missing or stale. Refresh the page and retry."})
+                return False
+            return True
+
+        def _vacancy_write_authorized(self) -> bool:
+            if store.mode != "live":
+                self._json(403, {"error": "Saved vacancies can only be changed in Live mode."})
+                return False
+            if not self._instance_authorized():
+                return False
+            if not _loopback_host(self.headers.get("Host", "")) or not self._origin_allowed(required=True):
+                self._json(403, {"error": "A same-origin loopback request is required."})
+                return False
+            provided = self.headers.get("X-Data-Token", "")
+            expected = getattr(self.server, "data_write_token", "")
+            if not provided or not expected or not hmac.compare_digest(provided, expected):
+                self._json(403, {"error": "The saved-vacancy action token is missing or stale. Refresh the page and retry."})
                 return False
             return True
 
@@ -989,6 +1070,8 @@ def make_handler(store: DataStore, web_root: Path, *, controller=None, action_to
                         job = next((item for item in data["jobs"] if item["vacancy_id"] == inputs["vacancy_id"]), None)
                         if job is None:
                             return self._workflow_json(409, {"error": "Selected vacancy changed. Refresh data and select it again."})
+                        if job.get("vacancy_status", "").casefold() == "rejected":
+                            return self._workflow_json(409, {"error": "Restore this vacancy from All saved jobs before preparing an application."})
                         posting = _posting_for_job(job, store)
                         if not posting:
                             return self._workflow_json(409, {"error": "This vacancy has no saved posting text, unique description document, or original posting URL."})
@@ -1044,6 +1127,45 @@ def make_handler(store: DataStore, web_root: Path, *, controller=None, action_to
             except ValueError as exc:
                 return self._workflow_json(400, {"error": str(exc)})
 
+        def _vacancy_post(self, parts):
+            if not self._vacancy_write_authorized():
+                return
+            if len(parts) != 4 or parts[:2] != ["api", "jobs"] or parts[3] != "disposition":
+                return self._json(404, {"error": "Unknown saved-vacancy route."})
+            if controller is not None:
+                terminal = {"completed", "partial", "failed", "interrupted", "cancelled", "needs_attention"}
+                active_job_runs = [
+                    run for run in controller.list_runs()
+                    if run.get("action") in {"find_jobs", "rank_jobs"} and run.get("status") not in terminal
+                ]
+                if active_job_runs:
+                    return self._json(409, {"error": "Finish Find Jobs or Rank Jobs before rejecting or restoring a vacancy."})
+            try:
+                payload = self._body(1024)
+                if set(payload) != {"disposition"}:
+                    raise ValueError("Saved-vacancy action requires one disposition.")
+                if controller is not None and payload["disposition"] == "reject":
+                    target = next((job for job in store.snapshot(refresh=True)["jobs"] if job.get("vacancy_key") == parts[2]), None)
+                    if target:
+                        active_application_runs = [
+                            run for run in controller.list_runs()
+                            if run.get("action") == "prepare_application"
+                            and run.get("vacancy_id") == target.get("vacancy_id")
+                            and run.get("status") not in terminal
+                        ]
+                        if active_application_runs:
+                            return self._json(409, {"error": "Finish or cancel this vacancy's Prepare Application workflow before rejecting it."})
+                result = store.set_vacancy_disposition(parts[2], payload["disposition"])
+                return self._json(200, result)
+            except LookupError as exc:
+                return self._json(409, {"error": str(exc)})
+            except PermissionError as exc:
+                return self._json(403, {"error": str(exc)})
+            except ValueError as exc:
+                return self._json(400, {"error": str(exc)})
+            except OSError:
+                return self._json(500, {"error": "Could not update the saved vacancy."})
+
         def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
             if not _loopback_host(self.headers.get("Host", "")):
                 self._json(403, {"error": "Local requests only."})
@@ -1093,6 +1215,7 @@ def make_handler(store: DataStore, web_root: Path, *, controller=None, action_to
                     "mode_switch_enabled": getattr(self.server, "runtime_config_path", None) is not None,
                     "mode_token": getattr(self.server, "mode_token", ""),
                     "action_token": action_token,
+                    "data_write_token": getattr(self.server, "data_write_token", ""),
                 }
                 if getattr(self.server, "startup_warning", ""):
                     status["startup_warning"] = self.server.startup_warning
@@ -1155,6 +1278,9 @@ def make_handler(store: DataStore, web_root: Path, *, controller=None, action_to
             if parts == ["api", "mode"]:
                 self._switch_mode()
                 return
+            if parts[:2] == ["api", "jobs"]:
+                self._vacancy_post(parts)
+                return
             if parts[:2] == ["api", "workflows"]:
                 self._workflow_post(parts)
                 return
@@ -1167,7 +1293,7 @@ def make_handler(store: DataStore, web_root: Path, *, controller=None, action_to
             self.send_response(204)
             self.send_header("Access-Control-Allow-Origin", self.headers.get("Origin", ""))
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Action-Token, X-Mode-Token, X-Bridge-Instance, Idempotency-Key")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Action-Token, X-Data-Token, X-Mode-Token, X-Bridge-Instance, Idempotency-Key")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -1259,6 +1385,7 @@ def serve(
     server.allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}", "http://127.0.0.1:5173", "http://localhost:5173"}
     server.instance_id = instance_id
     server.mode_token = mode_token
+    server.data_write_token = secrets.token_urlsafe(32) if mode == "live" else ""
     server.runtime_config_path = validate_runtime_path(runtime_config_path) if runtime_config_path is not None else None
     server.runtime_config = config
     server.restart_requested = False

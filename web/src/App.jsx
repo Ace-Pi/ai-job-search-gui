@@ -189,7 +189,7 @@ function DocumentViewer({ document, onClose, instanceId }) {
   const url = `/api/documents/${encodeURIComponent(document.id)}/content?instance=${encodeURIComponent(instanceId || '')}`;
   return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
     <section className="document-viewer" role="dialog" aria-modal="true" aria-label={document.title}>
-      <header className="viewer-header"><div><div className="eyebrow">{document.extension.slice(1).toUpperCase()} preview</div><h2>{document.title}</h2><span>{document.path}</span></div>{document.extension === '.pdf' && <a className="button secondary viewer-open-pdf" href={url} target="_blank" rel="noreferrer">Open PDF</a>}<button className="icon-button" type="button" onClick={onClose} aria-label="Close document"><Icon name="close"/></button></header>
+      <header className="viewer-header"><div><div className="eyebrow">{document.extension.slice(1).toUpperCase()} preview</div><h2>{document.title}</h2><span>{document.path}</span></div><button className="icon-button" type="button" onClick={onClose} aria-label="Close document"><Icon name="close"/></button></header>
       {document.extension === '.docx'
         ? <div className="viewer-empty"><p>This file type can’t be previewed in the browser.</p><a className="button secondary" href={url}>Download document</a></div>
         : document.extension === '.pdf'
@@ -208,7 +208,7 @@ function SelectFilter({ label, value, onChange, options }) {
 }
 
 function Dashboard({ data, metrics, onNavigate, onSelectJob, onOpenDocument, onLaunchWorkflow, workflowsEnabled }) {
-  const recentJobs = [...data.jobs].sort((a, b) => String(b.posted_date || b.first_seen).localeCompare(String(a.posted_date || a.first_seen))).slice(0, 5);
+  const recentJobs = data.jobs.filter((job) => job.vacancy_status.toLowerCase() !== 'rejected').sort((a, b) => String(b.posted_date || b.first_seen).localeCompare(String(a.posted_date || a.first_seen))).slice(0, 5);
   const deadlines = data.applications.filter((app) => deadlineCategory(app.deadline) === 'upcoming' || deadlineCategory(app.deadline) === 'soon').sort((a, b) => a.deadline.localeCompare(b.deadline)).slice(0, 5);
   const rankedPct = metrics.jobsDiscovered ? Math.round((metrics.vacanciesRanked / metrics.jobsDiscovered) * 100) : 0;
   return <div className="view-stack">
@@ -229,7 +229,7 @@ function Dashboard({ data, metrics, onNavigate, onSelectJob, onOpenDocument, onL
     {metrics.years.length > 0 && <div className="year-strip"><span>Applications by year</span>{metrics.years.map((item) => <span key={item.label} className="year-chip"><strong>{item.label}</strong>{item.count}</span>)}</div>}
     <div className="bottom-grid">
       <Panel title="Recent vacancies" eyebrow="Latest saved" action={<button className="text-button" onClick={() => onNavigate('jobs')}>View all <Icon name="arrow" size={15}/></button>}>
-        {recentJobs.length ? <div className="compact-list">{recentJobs.map((job) => <button className="compact-row" key={job.vacancy_id} onClick={() => onSelectJob(job)}><span className="company-mark">{job.company.slice(0, 1).toUpperCase()}</span><span className="compact-copy"><strong>{job.title}</strong><small>{job.company} · {job.location || 'Location not stated'}</small></span><FitBadge value={job.quick_fit}/><Icon name="arrow" size={15}/></button>)}</div> : <EmptyState title="No saved vacancies" text="Saved jobs will appear here."/>}
+        {recentJobs.length ? <div className="compact-list">{recentJobs.map((job) => <button className="compact-row" key={job.vacancy_id} onClick={() => onSelectJob(job)}><span className="company-mark">{job.company.slice(0, 1).toUpperCase()}</span><span className="compact-copy"><strong>{job.title}</strong><small>{job.company} · {job.location || 'Location not stated'}</small></span><FitBadge value={job.quick_fit}/><Icon name="arrow" size={15}/></button>)}</div> : <EmptyState title="No current vacancies" text="Current jobs will appear here. Rejected jobs remain under All saved jobs."/>}
       </Panel>
       <Panel title="Upcoming deadlines" eyebrow="Applications" action={<Icon name="calendar" size={18}/> }>
         {deadlines.length ? <div className="compact-list">{deadlines.map((app) => <div className="deadline-row" key={app.application_id}><div className="deadline-date-box"><strong>{new Date(`${app.deadline}T00:00:00`).getDate()}</strong><span>{new Date(`${app.deadline}T00:00:00`).toLocaleString('en-GB', { month: 'short' })}</span></div><div className="compact-copy"><strong>{app.company}</strong><small>{app.role}</small></div><DeadlineLabel value={app.deadline}/></div>)}</div> : <EmptyState title="No upcoming deadlines" text="Recorded application deadlines will appear here."/>}
@@ -242,23 +242,29 @@ function EmptyState({ title, text }) {
   return <div className="empty-state"><span className="empty-icon"><Icon name="folder" size={20}/></span><strong>{title}</strong><p>{text}</p></div>;
 }
 
-function JobsView({ data, onSelectJob, onSelectApplication }) {
+function JobsView({ data, onSelectJob, onSelectApplication, onSetDisposition, canManageJobs }) {
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('all');
+  const [status, setStatus] = useState('current');
   const [portal, setPortal] = useState('all');
   const [fit, setFit] = useState('all');
   const [deadline, setDeadline] = useState('all');
   const [score, setScore] = useState('all');
   const [sortBy, setSortBy] = useState('posted_date');
   const [descending, setDescending] = useState(true);
+  const [actionKey, setActionKey] = useState('');
+  const [actionError, setActionError] = useState('');
   const portals = [...new Set(data.jobs.map((job) => job.portal).filter(Boolean))].sort();
+  const statuses = [...new Set(data.jobs.map((job) => job.vacancy_status.toLowerCase()))].sort();
+  const activeCount = data.jobs.filter((job) => job.vacancy_status.toLowerCase() !== 'rejected').length;
+  const rejectedCount = data.jobs.length - activeCount;
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
     return data.jobs.filter((job) => {
       const text = [job.company, job.title, job.location, job.portal].join(' ').toLowerCase();
       const deadlineType = deadlineCategory(job.deadline);
+      const vacancyStatus = job.vacancy_status.toLowerCase();
       return (!query || text.includes(query))
-        && (status === 'all' || job.vacancy_status.toLowerCase() === status)
+        && (status === 'current' ? vacancyStatus !== 'rejected' : status === 'all' || vacancyStatus === status)
         && (portal === 'all' || job.portal === portal)
         && (fit === 'all' || String(job.quick_fit).toLowerCase() === fit)
         && (deadline === 'all' || deadline === 'has' && deadlineType !== 'none' || deadline === deadlineType)
@@ -271,14 +277,27 @@ function JobsView({ data, onSelectJob, onSelectApplication }) {
     });
   }, [data.jobs, search, status, portal, fit, deadline, score, sortBy, descending]);
   const changeSort = (field) => { if (sortBy === field) setDescending(!descending); else { setSortBy(field); setDescending(true); } };
+  const changeDisposition = async (event, job) => {
+    event.stopPropagation();
+    const disposition = job.vacancy_status.toLowerCase() === 'rejected' ? 'restore' : 'reject';
+    const key = `${job.vacancy_key}:${disposition}`;
+    setActionError('');
+    setActionKey(key);
+    try { await onSetDisposition(job, disposition); }
+    catch (reason) { setActionError(reason.message || 'Could not update this saved vacancy.'); }
+    finally { setActionKey(''); }
+  };
   return <div className="view-stack">
-    <div className="welcome-row"><div><div className="eyebrow">Opportunity library</div><h1>Jobs</h1><p>{data.jobs.length} saved vacancies, with fit and ranking kept distinct.</p></div><div className="view-count"><strong>{filtered.length}</strong><span>shown</span></div></div>
+    <div className="welcome-row"><div><div className="eyebrow">Opportunity library</div><h1>Jobs</h1><p>{activeCount} current vacancies{rejectedCount ? ` · ${rejectedCount} rejected` : ''}, with fit and ranking kept distinct.</p></div><div className="view-count"><strong>{filtered.length}</strong><span>shown</span></div></div>
     <Panel title="Saved vacancies" eyebrow="Search and filter" className="table-panel">
-      <div className="filter-toolbar"><SearchField value={search} onChange={setSearch}/><SelectFilter label="Status" value={status} onChange={setStatus} options={ [['all','All statuses'], ...[...new Set(data.jobs.map((job) => job.vacancy_status.toLowerCase()))].sort().map((item) => [item,item.replaceAll('_',' ')])] }/><SelectFilter label="Portal" value={portal} onChange={setPortal} options={ [['all','All portals'], ...portals.map((item) => [item,item])] }/><SelectFilter label="Quick fit" value={fit} onChange={setFit} options={ [['all','All labels'],['high','High'],['medium','Medium'],['low','Low']] }/><SelectFilter label="Deadline" value={deadline} onChange={setDeadline} options={ [['all','Any deadline'],['has','Has deadline'],['soon','Due within 7 days'],['overdue','Overdue']] }/><SelectFilter label="Ranking score" value={score} onChange={setScore} options={ [['all','All jobs'],['scored','Score available'],['unscored','No score']] }/></div>
-      {filtered.length ? <div className="table-scroll"><table><thead><tr><th><button onClick={() => changeSort('company')}>Company / role</button></th><th>Location</th><th>Salary</th><th><button onClick={() => changeSort('posted_date')}>Posted</button></th><th>Deadline</th><th>Portal</th><th>Vacancy status</th><th>Quick fit</th><th><button onClick={() => changeSort('rank_score')}>Rank score</button></th><th>Application</th></tr></thead><tbody>{filtered.map((job) => {
+      <div className="filter-toolbar"><SearchField value={search} onChange={setSearch}/><SelectFilter label="Vacancy status" value={status} onChange={setStatus} options={ [['current','Current jobs'],['all','All saved jobs'], ...statuses.map((item) => [item,item.replaceAll('_',' ')])] }/><SelectFilter label="Portal" value={portal} onChange={setPortal} options={ [['all','All portals'], ...portals.map((item) => [item,item])] }/><SelectFilter label="Quick fit" value={fit} onChange={setFit} options={ [['all','All labels'],['high','High'],['medium','Medium'],['low','Low']] }/><SelectFilter label="Deadline" value={deadline} onChange={setDeadline} options={ [['all','Any deadline'],['has','Has deadline'],['soon','Due within 7 days'],['overdue','Overdue']] }/><SelectFilter label="Ranking score" value={score} onChange={setScore} options={ [['all','All jobs'],['scored','Score available'],['unscored','No score']] }/></div>
+      {actionError && <div className="notice warning-notice job-action-error" role="alert">{actionError}</div>}
+      {filtered.length ? <div className="table-scroll"><table><thead><tr><th><button onClick={() => changeSort('company')}>Company / role</button></th><th>Location</th><th>Salary</th><th><button onClick={() => changeSort('posted_date')}>Posted</button></th><th>Deadline</th><th>Portal</th><th>Vacancy status</th><th>Quick fit</th><th><button onClick={() => changeSort('rank_score')}>Rank score</button></th><th>Application</th><th>Action</th></tr></thead><tbody>{filtered.map((job) => {
         const applications = job.application_ids.map((id) => data.applications.find((app) => app.application_id === id)).filter(Boolean);
-        return <tr key={job.vacancy_id} onClick={() => onSelectJob(job)} className="clickable-row"><td><strong>{job.company}</strong><small>{job.title}</small></td><td>{job.location || '—'}<small>{job.work_arrangement}</small></td><td>{job.salary || '—'}</td><td>{formatDate(job.posted_date)}</td><td><DeadlineLabel value={job.deadline}/></td><td>{job.portal || '—'}</td><td><VacancyBadge value={job.vacancy_status}/></td><td><FitBadge value={job.quick_fit}/></td><td>{job.rank_score === null ? <span className="muted">—</span> : <span className="score-value">{job.rank_score}<small>{job.rank_verdict}</small></span>}</td><td>{applications.length ? applications.map((app) => <button key={app.application_id} className="inline-status" onClick={(event) => { event.stopPropagation(); onSelectApplication(app); }}><StatusBadge value={app.application_status}/></button>) : <span className="muted">No application</span>}</td></tr>;
-      })}</tbody></table></div> : <EmptyState title="No matching jobs" text="Adjust your search or filters to see saved vacancies."/>}
+        const rejected = job.vacancy_status.toLowerCase() === 'rejected';
+        const pendingKey = `${job.vacancy_key}:${rejected ? 'restore' : 'reject'}`;
+        return <tr key={job.vacancy_key || job.vacancy_id} onClick={() => onSelectJob(job)} className="clickable-row"><td><strong>{job.company}</strong><small>{job.title}</small></td><td>{job.location || '—'}<small>{job.work_arrangement}</small></td><td>{job.salary || '—'}</td><td>{formatDate(job.posted_date)}</td><td><DeadlineLabel value={job.deadline}/></td><td>{job.portal || '—'}</td><td><VacancyBadge value={job.vacancy_status}/></td><td><FitBadge value={job.quick_fit}/></td><td>{job.rank_score === null ? <span className="muted">—</span> : <span className="score-value">{job.rank_score}<small>{job.rank_verdict}</small></span>}</td><td>{applications.length ? applications.map((app) => <button key={app.application_id} className="inline-status" onClick={(event) => { event.stopPropagation(); onSelectApplication(app); }}><StatusBadge value={app.application_status}/></button>) : <span className="muted">No application</span>}</td><td><button type="button" className={`text-button small job-disposition-button ${rejected ? 'restore' : ''}`} disabled={!canManageJobs || !job.vacancy_key || actionKey === pendingKey} onClick={(event) => changeDisposition(event, job)} title={canManageJobs ? (rejected ? 'Restore to current jobs' : 'Remove from current jobs') : 'Vacancy updates are available in Live mode'}>{actionKey === pendingKey ? 'Saving…' : rejected ? 'Restore' : 'Reject'}</button></td></tr>;
+      })}</tbody></table></div> : <EmptyState title="No matching jobs" text="Adjust your search or filters. Rejected jobs remain available under All saved jobs."/>}
     </Panel>
   </div>;
 }
@@ -340,9 +359,11 @@ function JobDetails({ job, data, onClose, onSelectApplication, onOpenDocument, o
   const applications = job.application_ids.map((id) => data.applications.find((app) => app.application_id === id)).filter(Boolean);
   const savedDescriptions = data.documents.filter((doc) => job.description_document_ids.includes(doc.id));
   const researchSources = Object.entries(job.research?.sources ?? {});
+  const rejected = job.vacancy_status.toLowerCase() === 'rejected';
   return <DetailModal title={job.title} eyebrow={job.company} onClose={onClose}>
     <div className="detail-topline"><VacancyBadge value={job.vacancy_status}/><FitBadge value={job.quick_fit}/><span className="score-pill">{job.rank_score === null ? 'Not ranked' : `${job.rank_score} · ${job.rank_verdict || 'Rank score'}`}</span></div>
-    <div className="workflow-action-row detail-workflow-actions"><WorkflowButton action="prepare_application" onClick={(action) => onLaunchWorkflow(action, { job })} disabled={!workflowsEnabled}/></div>
+    <div className="workflow-action-row detail-workflow-actions"><WorkflowButton action="prepare_application" onClick={(action) => onLaunchWorkflow(action, { job })} disabled={!workflowsEnabled || rejected}/></div>
+    {rejected && <div className="notice warning-notice"><strong>This vacancy was rejected.</strong><span>Restore it from All saved jobs before preparing an application.</span></div>}
     <div className="detail-facts"><div><span>Location</span><strong>{job.location || 'Not stated'}</strong></div><div><span>Work arrangement</span><strong>{job.work_arrangement}</strong></div><div><span>Salary</span><strong>{job.salary || 'Not advertised'}</strong></div><div><span>Posted</span><strong>{formatDate(job.posted_date)}</strong></div><div><span>Deadline</span><strong><DeadlineLabel value={job.deadline}/></strong></div><div><span>Portal</span><strong>{job.portal || 'Not recorded'}</strong></div></div>
     {job.url && <a className="button secondary" href={job.url} target="_blank" rel="noreferrer">Open original posting <Icon name="external" size={15}/></a>}
     {job.description && <DetailSection title="Saved description"><pre className="plain-copy">{job.description}</pre></DetailSection>}
@@ -393,7 +414,7 @@ function ModeSelector({ status, onSwitchBegin, onSwitchFailed, onChanged }) {
       return;
     }
     if (target === 'live' && !status.live_workspace_configured) {
-      setFeedback('Live needs a locally configured workspace. Follow the local setup instructions and start the managed frontend with --workspace before switching modes.');
+      setFeedback('workspace-not-configured');
       event.target.value = currentMode;
       return;
     }
@@ -449,7 +470,14 @@ function ModeSelector({ status, onSwitchBegin, onSwitchFailed, onChanged }) {
   return <div className="mode-control">
     <label className="mode-select-label"><span>Workspace</span><select aria-label="Workspace mode" value={currentMode} disabled={busy} onChange={selectMode}><option value="demo">Demo</option><option value="live">Live</option></select></label>
     <div className="mode-summary"><span className={`mode-pill mode-${currentMode}`}>{currentMode === 'demo' ? 'Demo' : 'Live'}</span><small>{workspaceDescription(status)}</small>{status?.mode === 'live' && status.workspace_environment === 'test' && <strong className="environment-label">Test workspace</strong>}</div>
-    {feedback && <div className="mode-feedback" role="status">{feedback}</div>}
+    {feedback && <div className="mode-feedback" role="status">
+      {feedback === 'workspace-not-configured' ? <>
+        <strong>Demo mode uses fictional sample data.</strong>
+        <span>To view your saved records, run this from the project root:</span>
+        <code>python3 tools/start_local_frontend.py --mode live --workspace /path/to/private/ai-job-search</code>
+        <small>Setup guide: tools/README_LOCAL_FRONTEND.md, “Live workspace”.</small>
+      </> : feedback}
+    </div>}
   </div>;
 }
 
@@ -457,6 +485,7 @@ export default function App() {
   const [data, setData] = useState(null);
   const [bridgeStatus, setBridgeStatus] = useState(null);
   const [actionToken, setActionToken] = useState('');
+  const [dataWriteToken, setDataWriteToken] = useState('');
   const [modeMismatch, setModeMismatch] = useState('');
   const [error, setError] = useState('');
   const [view, setView] = useState('dashboard');
@@ -477,7 +506,7 @@ export default function App() {
         const statusResponse = await fetch('/api/status', { headers: { Accept: 'application/json' } });
         if (!statusResponse.ok) throw new Error(`Local bridge status returned ${statusResponse.status}`);
         const status = await statusResponse.json();
-        setBridgeStatus(status); setActionToken(status.action_token || '');
+        setBridgeStatus(status); setActionToken(status.action_token || ''); setDataWriteToken(status.data_write_token || '');
         const response = await fetch('/api/data?refresh=1', {
           headers: { Accept: 'application/json', 'X-Bridge-Instance': status.instance_id || '' },
         });
@@ -516,6 +545,7 @@ export default function App() {
           setData(null);
           setBridgeStatus(status);
           setActionToken(status.action_token || '');
+          setDataWriteToken(status.data_write_token || '');
           setModeMismatch('The backend workspace changed in another tab. Reloading against the current authoritative mode.');
           window.location.reload();
         }
@@ -531,6 +561,18 @@ export default function App() {
   const navigate = (nextView) => { setSelectedJob(null); setSelectedApplication(null); setView(nextView); };
   const workflowEnabled = bridgeStatus?.mode === 'live' && snapshotMatchesStatus(bridgeStatus, data)
     && bridgeStatus?.workflows_enabled === true && Boolean(actionToken);
+  const canManageJobs = bridgeStatus?.mode === 'live' && snapshotMatchesStatus(bridgeStatus, data) && Boolean(dataWriteToken);
+  const setVacancyDisposition = async (job, disposition) => {
+    if (!canManageJobs || !job?.vacancy_key) throw new Error('Saved-vacancy updates are unavailable. Refresh the Live workspace and try again.');
+    const response = await fetch(`/api/jobs/${encodeURIComponent(job.vacancy_key)}/disposition`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Data-Token': dataWriteToken, 'X-Bridge-Instance': bridgeStatus?.instance_id || '' },
+      body: JSON.stringify({ disposition }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || `Could not update this saved vacancy (${response.status}).`);
+    await load();
+  };
   const launchWorkflow = (action, target = {}) => { setWorkflowAction({ action, target }); };
   const startWorkflow = async (action, inputs) => {
     if (!workflowEnabled) throw new Error(data?.mode === 'demo' ? 'Workflows cannot run in Demo Mode.' : 'The local Codex controller is not connected.');
@@ -552,7 +594,7 @@ export default function App() {
     <button className="button secondary" onClick={() => window.location.reload()}>Refresh connection</button>
   </div>;
 
-  if (loading && !data) return <div className="loading-screen"><span className="brand-mark"><Icon name="spark" size={21}/></span><strong>Loading your workspace</strong><span>Connecting to the local read-only bridge…</span></div>;
+  if (loading && !data) return <div className="loading-screen"><span className="brand-mark"><Icon name="spark" size={21}/></span><strong>Loading your workspace</strong><span>Connecting to the local workspace bridge…</span></div>;
   if ((error || modeMismatch) && !data) return <div className="loading-screen error-screen"><span className="brand-mark"><Icon name="spark" size={21}/></span><strong>{modeMismatch ? 'Workspace changed' : 'Local bridge unavailable'}</strong><span>{modeMismatch || error}</span><button className="button primary" onClick={load}>Try again</button><small>{bridgeStatus?.mode ? `Backend mode: ${bridgeStatus.mode} · ${bridgeStatus.workspace_label}` : 'Start the local bridge, then reload this page.'}</small></div>;
   const activeMode = bridgeStatus?.mode || data?.mode || 'demo';
 
@@ -561,7 +603,7 @@ export default function App() {
       <div className="brand"><span className="brand-mark"><Icon name="spark" size={19}/></span><span><strong>AI Job Search</strong><small>Personal workspace</small></span></div>
       <div className="nav-caption">WORKSPACE</div>
       <nav aria-label="Primary navigation">{NAV.map((item) => <button key={item.id} title={item.label} aria-label={item.label} className={`nav-item ${view === item.id ? 'active' : ''}`} onClick={() => navigate(item.id)}><Icon name={item.icon} size={18}/><span>{item.label}</span>{view === item.id && <span className="nav-active-mark"/>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="read-only-card"><span className="read-only-icon"><Icon name="check" size={15}/></span><div><strong>{workflowEnabled ? 'Approval-controlled' : 'Read-only mode'}</strong><small>{workflowEnabled ? 'No submission or employer contact' : 'Source files stay untouched'}</small></div></div><div className="sidebar-footer">Local data · {bridgeStatus?.workspace_label || 'Workspace status unavailable'}</div></div>
+      <div className="sidebar-bottom"><div className="read-only-card"><span className="read-only-icon"><Icon name="check" size={15}/></span><div><strong>{workflowEnabled ? 'Approval-controlled' : activeMode === 'live' ? 'Local edits available' : 'Read-only mode'}</strong><small>{workflowEnabled ? 'No submission or employer contact' : activeMode === 'live' ? 'Vacancy triage only' : 'Source files stay untouched'}</small></div></div><div className="sidebar-footer">Local data · {bridgeStatus?.workspace_label || 'Workspace status unavailable'}</div></div>
     </aside>
     <main className="main-area">
       <header className="topbar"><div className="breadcrumb"><span>Workspace</span><span>/</span><strong>{NAV.find((item) => item.id === view)?.label}</strong></div><div className="topbar-right"><ModeSelector status={bridgeStatus} onSwitchBegin={setSwitchingTo} onSwitchFailed={() => setSwitchingTo('')} onChanged={() => setLoading(true)}/><span className="system-state"><i className={`live-dot ${workflowEnabled ? '' : 'offline-dot'}`}/>{workflowEnabled ? 'Codex controller ready' : activeMode === 'demo' ? 'Workflow execution disabled' : bridgeStatus?.live_setup_complete ? 'Codex execution disabled' : 'Setup required'}</span><button className="button secondary activity-button" onClick={() => setActivityOpen(true)}>Activity</button><button className="icon-button refresh-button" title="Refresh data" onClick={load}><span className={loading ? 'refreshing' : ''}>↻</span></button></div></header>
@@ -571,7 +613,7 @@ export default function App() {
         {activeMode === 'live' && !bridgeStatus?.live_setup_complete && <div className="notice warning-notice"><strong>Complete setup before using Live workflows.</strong><span>Run the existing AI Job Search setup workflow, then restart with a configured private workspace and --setup-complete. No Codex workflows are available until setup passes.</span></div>}
         {data.warnings.length > 0 && <div className="notice warning-notice"><strong>Some data could not be loaded.</strong><span>{data.warnings.join(' ')}</span></div>}
         {view === 'dashboard' && <Dashboard data={data} metrics={metrics} onNavigate={navigate} onSelectJob={openJob} onOpenDocument={setSelectedDocument} onLaunchWorkflow={launchWorkflow} workflowsEnabled={workflowEnabled}/>}
-        {view === 'jobs' && <JobsView data={data} onSelectJob={openJob} onSelectApplication={openApplication}/>}
+        {view === 'jobs' && <JobsView data={data} onSelectJob={openJob} onSelectApplication={openApplication} onSetDisposition={setVacancyDisposition} canManageJobs={canManageJobs}/>}
         {view === 'applications' && <ApplicationsView data={data} onOpenApplication={openApplication} onSelectJob={openJob} onOpenDocument={setSelectedDocument}/>}
         {view === 'documents' && <DocumentsView data={data} onOpenDocument={setSelectedDocument} onOpenApplication={openApplication}/>}
       </div>

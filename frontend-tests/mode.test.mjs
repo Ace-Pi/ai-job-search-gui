@@ -32,7 +32,7 @@ test('authoritative status must match the data snapshot mode, environment, root 
 test('mode labels explain execution boundaries and use the configured environment label', () => {
   assert.match(workspaceDescription({ mode: 'demo' }), /read-only.*no Codex execution/i);
   assert.match(workspaceDescription({ ...status, workflows_enabled: true }), /Codex execution available/i);
-  assert.equal(workspaceDescription({ ...status, workflows_enabled: false }), 'Read-only');
+  assert.match(workspaceDescription({ ...status, workflows_enabled: false }), /Vacancy updates available.*Codex execution disabled/i);
   assert.match(workspaceDescription({ ...status, workspace_environment: 'private', workflows_enabled: true }), /Configured private workspace.*Codex execution available/i);
   assert.equal(liveModeReady(status), true);
   assert.equal(liveModeReady({ ...status, live_setup_complete: false }), false);

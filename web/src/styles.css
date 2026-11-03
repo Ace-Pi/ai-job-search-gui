@@ -59,7 +59,9 @@ a { color: inherit; }
 .mode-summary .mode-pill { justify-self: start; padding: 3px 7px; font-size: 8px; }
 .mode-summary small { overflow: hidden; color: #858d9c; font-size: 8px; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
 .environment-label { color: #946527; font-size: 8px; font-weight: 700; }
-.mode-feedback { position: absolute; z-index: 20; top: calc(100% + 9px); right: 0; width: min(390px, 80vw); padding: 11px 13px; border: 1px solid #f0dfb5; border-radius: 9px; background: #fffaf0; color: #765b2c; box-shadow: var(--shadow); font-size: 10px; line-height: 1.5; }
+.mode-feedback { position: absolute; z-index: 20; top: calc(100% + 9px); right: 0; width: min(430px, 84vw); padding: 11px 13px; border: 1px solid #f0dfb5; border-radius: 9px; background: #fffaf0; color: #765b2c; box-shadow: var(--shadow); font-size: 11px; line-height: 1.5; }
+.mode-feedback strong, .mode-feedback small { display: block; }
+.mode-feedback code { display: block; margin: 6px 0; padding: 5px 7px; border-radius: 5px; background: #fff3d9; font-size: 10px; overflow-wrap: anywhere; }
 .system-state { display: flex; align-items: center; gap: 7px; color: #778091; font-size: 11px; }
 .live-dot { display: inline-block; width: 7px; height: 7px; background: #45b58e; border-radius: 50%; box-shadow: 0 0 0 3px rgba(69,181,142,.11); }
 .icon-button { width: 34px; height: 34px; border: 1px solid #edf0f4; background: #fff; border-radius: 9px; display: grid; place-items: center; color: #687286; cursor: pointer; }
@@ -125,6 +127,11 @@ a { color: inherit; }
 .text-button { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 3px 0; background: transparent; color: #6078ce; font-size: 10px; font-weight: 650; cursor: pointer; white-space: nowrap; }
 .text-button:hover { color: #3f58b1; }
 .text-button.small { font-size: 10px; }
+.job-disposition-button { color: #b75d63; }
+.job-disposition-button:hover { color: #963c44; }
+.job-disposition-button.restore { color: #4f7d69; }
+.job-disposition-button.restore:hover { color: #2f654f; }
+.job-disposition-button:disabled { color: #b0b5bf; cursor: not-allowed; }
 .compact-list { display: grid; }
 .compact-row, .deadline-row { display: flex; width: 100%; align-items: center; gap: 11px; min-height: 55px; padding: 7px 2px; background: transparent; border: 0; border-top: 1px solid #f1f2f6; text-align: left; }
 .compact-row { cursor: pointer; }
@@ -147,6 +154,7 @@ a { color: inherit; }
 .empty-state p { margin: 5px 0 0; font-size: 10px; }
 
 .table-panel { padding-bottom: 8px; }
+.job-action-error { margin: -3px 0 12px; }
 .filter-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 15px; }
 .search-field { min-width: 235px; flex: 1 1 250px; display: flex; align-items: center; gap: 8px; height: 34px; border: 1px solid #e8ebf1; border-radius: 8px; background: #fff; padding: 0 10px; color: #9da5b1; }
 .search-field:focus-within { border-color: #9aa9e8; box-shadow: 0 0 0 3px rgba(100, 126, 224, .1); }
@@ -178,6 +186,7 @@ td small { display: block; max-width: 230px; margin-top: 4px; overflow: hidden; 
 .vacancy-badge { color: #697487; background: #f1f3f7; text-transform: capitalize; }
 .vacancy-ranked { color: #5c68bd; background: #f0efff; }
 .vacancy-new { color: #34886e; background: #eaf7f1; }
+.vacancy-rejected { color: #b75d63; background: #fff0f0; }
 .fit-badge { min-width: 48px; justify-content: center; text-transform: capitalize; }
 .fit-high { color: #2f8b67; background: #e7f6ee; }
 .fit-medium { color: #a47626; background: #fff5e4; }
@@ -263,7 +272,6 @@ td small { display: block; max-width: 230px; margin-top: 4px; overflow: hidden; 
 .missing-list strong { color: #c46a68; font-size: 9px; }
 .document-viewer { width: min(1000px, 100%); height: min(88vh, 900px); }
 .viewer-header { flex: 0 0 auto; align-items: center; }
-.viewer-header .viewer-open-pdf { margin-left: auto; white-space: nowrap; }
 .document-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: #f8f9fc; }
 .source-preview { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 20px 24px 30px; background: #fbfcfe; color: #4e596e; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .source-loading { flex: 1; display: grid; place-items: center; color: #929aaa; background: #fbfcfe; font-size: 11px; }

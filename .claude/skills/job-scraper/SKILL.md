@@ -38,6 +38,8 @@ Optional arguments:
 
 ## Execution Steps
 
+**Execution limits and diagnostics:** Choose one unique `workflow_runs/<run-id>` directory for this run. Before search, run `python3 tools/workflow_budget.py start --run-dir workflow_runs/<run-id> --stage scrape-search`; use `scrape-fetch` for Step 2. At each stage end, run `finish` with `--status success` or `--status failure`, adding `--output-bytes N --retries N` when measurable, then run `check` before continuing. Each stage defaults to a 600-second wall-clock budget; set `--budget-seconds N` on its first call to configure it. If a check reports `budget_exhausted` or a whole-stage `failure`, stop gracefully, report the diagnostic path, and retain fetched results and existing state. An individual portal failure remains a per-portal failure: record it, use the existing WebSearch fallback, and mark `scrape-search` successful if that stage completes. For a CLI call that may emit a large response, use `python3 tools/workflow_budget.py run --run-dir ... --stage <portal-specific-stage> --attempt-seconds N --budget-seconds N -- <CLI command>` and read its saved log or a filtered excerpt instead of returning the full body to the agent. These checks bound the next operation; they cannot interrupt an in-flight agent response. Portal health probes retain their existing per-portal limits.
+
 ### Step 0: Load Search Strategy
 
 Read `search-queries.md` (this directory) for the search strategy. `tools/scrape_state.py` reads `job_scraper/seen_jobs.json` and `job_search_tracker.csv` for deduplication; do not load either growing file into the conversation.
@@ -68,7 +70,7 @@ For each **enabled** portal skill:
 
 1. Read its `SKILL.md` to find the correct `bun run …` invocation and supported flags.
 2. Translate the query terms from `search-queries.md` into that portal's flag format (e.g. `--key`, `--search-string`, `--query`, filter codes — whatever the portal's SKILL.md specifies).
-3. Scope to the last 14 days using the portal's supported recency **filter** flag (`--jobage`, `--since <YYYY-MM-DD>`, etc. — as documented per portal). A portal with **no recency flag** (jobdanmark offers none) still gets scoped: every portal's search output carries a `date` field, so filter client-side — drop results whose `date` is older than 14 days after the call returns, and never invent a flag the portal's SKILL.md does not document (the CLIs reject unknown flags). `--order PublicationDate` is a sort, and a sort is not a filter — pairing it with a `--limit` is a defensible approximation on a portal that offers nothing better (jobnet), but apply the client-side date filter on top all the same.
+3. Scope to the last 14 days using the portal's supported recency **filter** flag (`--jobage`, `--since <YYYY-MM-DD>`, etc. — as documented per portal). A portal with **no recency flag** (jobdanmark offers none) still gets scoped: every portal's search output carries a `date` field, so filter client-side — drop results whose `date` is older than 14 days after the call returns, and never invent a flag the portal's SKILL.md does not document (the CLIs reject unknown flags). When the portal returns `date: null`, retain the result and report its date as unknown, in keeping with `search-queries.md`; never guess a date. `--order PublicationDate` is a sort, and a sort is not a filter — pairing it with a `--limit` is a defensible approximation on a portal that offers nothing better (jobnet), but apply the client-side date filter on top all the same.
 4. Cap results to ~20 per call using the portal's limit flag.
 5. Use `--format json` for machine-readable output.
 
@@ -187,6 +189,8 @@ python3 tools/scrape_state.py store --results "<temporary fetched jobs.json>"
 
 The tool rechecks deduplication against the current state and tracker, computes keys, and atomically adds only new entries to `job_scraper/seen_jobs.json`. Use its `added` keys to present only newly stored jobs. It leaves every older entry and its `/rank` fields untouched. Do not read or rewrite the full state file in the conversation.
 
+The frontend can set an entry's status to `rejected`. Keep that entry in the seen map so `/scrape` continues deduplicating it; `/rank` excludes it, including with `--all`. It stays out of the current Jobs list until the user restores it from **All saved jobs**.
+
 The `portal` field records which CLI skill produced the job (results are already tagged per portal in Step 1b - persist that tag here). Entries written before this field existed lack it; the health check (Step 4.75) attributes those by matching the URL's domain against each portal's base URL, so do not backfill.
 
 The `source` field records which mechanism produced the entry: `cli` for Step 1b portal-CLI output, `websearch` for the Step 1c fallback. This is what keeps a ghost-job report diagnosable after the run's summary is gone: a stored entry whose URL later resolves to nothing (or to a different job) reads very differently depending on whether it came from live CLI output or from a search index that can be weeks stale - and a presented job with no entry here at all points at fabrication, which Rule 1 forbids. Entries written before this field existed lack it; never backfill it - the mechanism was not recorded.
@@ -291,7 +295,7 @@ After presenting, ask:
 
 If the user picks a number, invoke the **job-application-assistant** skill workflow (fit evaluation first, then CV + cover letter if approved).
 
-If the run found many new jobs (roughly 8+), also suggest `/rank` - it batch-scores all new postings against the full fit framework and returns a ranked shortlist, which beats eyeballing a long table. (`/rank` sets the `ranked`, `expired` and `unreachable` status values in `job_scraper/seen_jobs.json`; treat all three as already-seen for dedup purposes.)
+If the run found many new jobs (roughly 8+), also suggest `/rank` - it batch-scores all new postings against the full fit framework and returns a ranked shortlist, which beats eyeballing a long table. (`/rank` sets the `ranked`, `expired` and `unreachable` status values in `job_scraper/seen_jobs.json`; the frontend may set `rejected`. Treat all of them as already-seen for dedup purposes.)
 
 ### Step 6: Update Tracker (Optional)
 

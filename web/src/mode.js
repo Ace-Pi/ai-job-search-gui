@@ -15,9 +15,9 @@ export function workspaceDescription(status) {
   if (!status) return "Local workspace status unavailable";
   if (status.mode === "demo") return "Fictional sample data · read-only · no Codex execution";
   if (status.workspace_environment === "test") {
-    return status.workflows_enabled ? "Codex execution available" : "Read-only";
+    return status.workflows_enabled ? "Vacancy updates and Codex execution available" : "Vacancy updates available · Codex execution disabled";
   }
   return status.workflows_enabled
-    ? "Configured private workspace · Codex execution available"
-    : "Configured private workspace · Codex execution unavailable";
+    ? "Configured private workspace · vacancy updates and Codex execution available"
+    : "Configured private workspace · vacancy updates available · Codex execution disabled";
 }

@@ -12,6 +12,41 @@ const WAITING = new Set(['awaiting_fit_approval', 'awaiting_posting_integrity_ap
 const TERMINAL = new Set(['completed', 'failed', 'interrupted', 'cancelled', 'needs_attention']);
 const OUTCOME_STATUSES = ['applied', 'interview', 'offer', 'hired', 'offer_declined', 'rejected', 'no_response', 'interview_only', 'withdrawn'];
 const STAGES = [['', 'No stage update'], ['phone', 'Phone screen'], ['technical', 'Technical interview'], ['case', 'Case interview'], ['final', 'Final round'], ['offer', 'Offer received']];
+const DRAFT_CHECK_LABELS = {
+  independent_review_passed: 'Independent review',
+  factual_grounding_passed: 'Factual grounding',
+  cv_pdf_compiled: 'CV PDF compilation',
+  cover_letter_pdf_compiled: 'Cover letter PDF compilation',
+  cv_page_count_passed: 'CV page count',
+  cover_letter_page_count_passed: 'Cover letter page count',
+  cv_layout_passed: 'CV layout',
+  cover_letter_layout_passed: 'Cover letter layout',
+  cv_visual_inspection_passed: 'CV visual inspection',
+  cover_letter_visual_inspection_passed: 'Cover letter visual inspection',
+  cv_ats_parseability_passed: 'CV ATS parseability',
+  cv_contact_data_passed: 'CV contact data',
+  cv_reading_order_passed: 'CV reading order',
+  cv_ascii_dates_passed: 'CV ASCII dates',
+  keyword_coverage_checked: 'Keyword coverage',
+  final_checklist_passed: 'Final checklist',
+  workflow_budgets_respected: 'Workflow time budgets',
+  retry_limits_respected: 'Retry limits',
+};
+
+function draftCheckLabel(name) {
+  return DRAFT_CHECK_LABELS[name] || name.replaceAll('_', ' ');
+}
+
+function failedCheckLabel(name) {
+  if (name === 'workflow_state_not_verified') return 'Workflow state was not verified';
+  if (name === 'recording_started_before_verification') return 'Recording started before verification';
+  if (name === 'external_action_reported') return 'An external action was reported';
+  if (name === 'keyword_coverage_checked') return 'Keyword coverage was not checked';
+  if (name === 'workflow_budgets_respected') return 'Workflow time budget was exceeded';
+  if (name === 'retry_limits_respected') return 'A retry limit was exceeded';
+  if (name.endsWith('_passed') || name.endsWith('_compiled')) return `${draftCheckLabel(name)} check failed`;
+  return `${draftCheckLabel(name)} was not verified`;
+}
 
 export function ActionLauncher({ action, data, target, mode, enabled, onClose, onStart }) {
   const [focus, setFocus] = useState('');
@@ -254,7 +289,9 @@ export function ActivityPanel({ open, onClose, mode, enabled, token, instanceId,
 
   const pendingCount = runs.reduce((count, run) => count + (WAITING.has(run.status) ? 1 : 0), 0);
   const current = selectedRun || runs.find((run) => run.id === selectedId);
-  const runArtifacts = useMemo(() => (current?.result_artifacts || []).map((path) => data?.documents?.find((document) => document.path === path)).filter(Boolean), [current, data]);
+  const validationSummary = current?.result_summary || [...events].reverse().find((item) => ['failed', 'needs_attention'].includes(item.type) && typeof item.data?.summary === 'string')?.data.summary;
+  const runArtifactPaths = current?.result_artifacts || verification?.draft?.artifacts || [];
+  const runArtifacts = useMemo(() => runArtifactPaths.map((path) => data?.documents?.find((document) => document.path === path)).filter(Boolean), [runArtifactPaths, data]);
   if (!open) return null;
   return <div className="workflow-backdrop activity-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
     <section className="activity-panel" role="dialog" aria-modal="true" aria-label="Workflow activity">
@@ -269,15 +306,15 @@ export function ActivityPanel({ open, onClose, mode, enabled, token, instanceId,
           {current.status === 'awaiting_fit_approval' && <AssessmentCard run={current} assessment={assessment} action={fetchJson} token={token} instanceId={instanceId} reload={reloadRun}/>}
           {current.status === 'awaiting_posting_integrity_approval' && <AssessmentCard run={current} assessment={assessment} action={fetchJson} token={token} instanceId={instanceId} reload={reloadRun}/>}
           {current.status === 'awaiting_outcome_approval' && <AssessmentCard run={current} assessment={assessment} action={fetchJson} token={token} instanceId={instanceId} reload={reloadRun}/>}
-          {TERMINAL.has(current.status) && ((current.pending_native_approvals || []).length > 0 || (current.pending_user_inputs || []).length > 0) && <div className="notice warning-notice"><strong>This workflow has ended.</strong><span>Its approval or input request is stale and cannot be acted on.</span></div>}
+          {TERMINAL.has(current.status) && ((current.pending_native_approvals || []).length > 0 || (current.pending_user_inputs || []).length > 0) && <div className="notice warning-notice"><strong>This workflow ended before the request was handled.</strong><span>Nothing was approved. Start a new workflow if you want to retry.</span></div>}
           {!TERMINAL.has(current.status) && (current.pending_native_approvals || []).map((approval) => <NativeApproval key={approval.id} run={current} approval={approval} token={token} instanceId={instanceId} reload={reloadRun}/>)}
           {!TERMINAL.has(current.status) && (current.pending_user_inputs || []).map((request) => <UserInputRequest key={request.id} run={current} request={request} token={token} instanceId={instanceId} reload={reloadRun}/>)}
           {!TERMINAL.has(current.status) && <button className="button secondary cancel-run-button" disabled={busy} onClick={() => cancelRun(current)}>Cancel this workflow</button>}
-          {current.result_summary && <section className="run-summary"><div className="eyebrow">Workflow summary</div><p>{current.result_summary}</p></section>}
-          {current.failed_checks?.length > 0 && <section className="run-summary"><h4>Validation blocked completion</h4><ul>{current.failed_checks.map((check) => <li key={check}>{check.replaceAll('_', ' ')}</li>)}</ul></section>}
+          {validationSummary && <section className="run-summary"><div className="eyebrow">Why it stopped</div><p>{validationSummary}</p></section>}
+          {current.failed_checks?.length > 0 && <section className="run-summary"><h4>Validation blocked completion</h4><ul>{current.failed_checks.map((check) => <li key={check}>{failedCheckLabel(check)}</li>)}</ul></section>}
           {current.diagnostics?.length > 0 && <section className="run-summary"><h4>Diagnostics</h4><ul>{current.diagnostics.map((item, index) => <li key={index}>{item}</li>)}</ul></section>}
           {runArtifacts.length > 0 && <section className="run-summary"><h4>Available artifacts</h4><div className="document-list">{runArtifacts.map((document) => <button key={document.id} className="document-link" onClick={() => onOpenDocument(document)}>{document.title} · {document.path}</button>)}</div></section>}
-          {verification?.draft?.checks && <section className="run-summary"><h4>Draft validation</h4><div className="check-grid">{Object.entries(verification.draft.checks).map(([key, passed]) => <span className={passed ? 'check-pass' : 'check-fail'} key={key}>{passed ? '✓' : '×'} {key.replaceAll('_', ' ')}</span>)}</div></section>}
+          {verification?.draft?.checks && <section className="run-summary"><h4>Draft validation checks</h4><div className="check-grid">{Object.entries(verification.draft.checks).map(([key, passed]) => <span className={passed ? 'check-pass' : 'check-fail'} key={key}>{passed ? '✓' : '×'} {draftCheckLabel(key)}</span>)}</div></section>}
           {verification?.action && <section className="run-summary"><h4>Workflow validation</h4><pre>{jsonText(verification.action)}</pre></section>}
           <section className="run-summary"><h4>Recent activity</h4>{events.length ? <ol className="event-list">{[...events].reverse().slice(0, 30).map((item) => <li key={item.seq}><time>{new Date(item.at).toLocaleTimeString()}</time><span><strong>{item.type.replaceAll('_', ' ')}</strong><small>{item.message}</small>{item.data?.operation && <details><summary>Requested operation</summary><pre>{jsonText(item.data.operation)}</pre></details>}</span></li>)}</ol> : <p className="muted">Waiting for workflow events…</p>}</section>
         </> : <div className="empty-state"><strong>Select a workflow</strong><p>Progress, approvals, diagnostics, and recent activity will appear here.</p></div>}</div>

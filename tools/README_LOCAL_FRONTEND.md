@@ -1,7 +1,8 @@
 # Local AI Job Search frontend
 
 The React/Vite frontend reads the existing tracker, saved vacancy JSON, company
-research, and application files through `tools/local_bridge.py`. The bridge
+research, and application files through `tools/local_bridge.py`. In Live mode,
+it can also reject or restore saved vacancies. The bridge
 serves the built UI and API from one loopback origin (`127.0.0.1:8765`).
 
 The frontend is portal-neutral. It displays vacancy records saved in
@@ -38,9 +39,11 @@ restart; it does not copy or merge data. Switching is refused while any
 workflow is queued, running, awaiting input, or awaiting approval. Interrupted
 work is never resumed automatically.
 
-## Live read-only mode
+## Live workspace
 
-Pass an explicit private workspace path to view its existing records:
+Pass an explicit private workspace path to view its existing records. The
+workspace is the folder containing your saved tracker, vacancies, candidate
+profile, and application documents:
 
 ```bash
 python3 tools/start_local_frontend.py --mode live --workspace /path/to/private/ai-job-search
@@ -59,10 +62,13 @@ The frontend labels this `Test workspace`; it never infers that label from the
 path or candidate/employer names. Test workspaces must be separate from the
 project/private workspace.
 
-Live read-only mode never writes tracker, vacancy, candidate-profile, or
-document files. If the workspace is configured but setup is incomplete, Live
-remains read-only and the frontend displays setup guidance. The Codex controller
-is not created until the existing canonical setup checks pass.
+Live mode leaves the application tracker, candidate profile, and documents
+read-only. From the Jobs view, a vacancy can be rejected to hide it from the
+current list and future ranking; its saved entry remains in `seen_jobs.json` so
+scraping still recognizes it. Choose **All saved jobs** to restore a rejected
+vacancy. Demo mode stays fully read-only. If the workspace is configured but
+setup is incomplete, the frontend displays setup guidance and does not create a
+Codex controller.
 
 ## Live workflows
 
@@ -89,13 +95,15 @@ bridge instance; stale requests are rejected after a mode restart. It exposes no
 arbitrary filesystem endpoint.
 
 Prepare Application starts with a read-only fit assessment and waits for an
-explicit, versioned business approval before drafting. It uses saved posting
-text when available, then a unique archived description, and falls back to the
-original posting URL. Outcome recording also shows a read-only proposal and
-waits for a separate approval before the tracker or archive can be changed.
-Native Codex tool approvals are displayed as their exact operation and remain
-separate. External submissions, employer contact, and persistent permissions
-are never approved by the controller.
+explicit, versioned business approval before drafting. Its turns use the narrow
+phase-specific sandbox without per-command approval pauses; any operation that
+needs access beyond that sandbox is denied. It uses saved posting text when
+available, then a unique archived description, and falls back to the original
+posting URL. Outcome recording also shows a read-only proposal and waits for a
+separate approval before the tracker or archive can be changed. Other native
+Codex tool approvals are displayed as their exact operation. External
+submissions, employer contact, and persistent permissions are never approved by
+the controller.
 
 The Codex app-server executable is resolved from `PATH`. If your Codex
 installation is elsewhere, set `AI_JOB_SEARCH_CODEX_APP_SERVER` to the

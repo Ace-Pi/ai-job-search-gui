@@ -62,6 +62,7 @@ function parseYear(value) {
 }
 
 export function computeMetrics(applications = [], jobs = []) {
+  const currentJobs = jobs.filter((job) => String(job.vacancy_status).toLowerCase() !== 'rejected');
   const buckets = Object.fromEntries(Object.keys(STATUS_LABELS).map((key) => [key, 0]));
   const unknownStatuses = new Map();
   for (const application of applications) {
@@ -97,8 +98,8 @@ export function computeMetrics(applications = [], jobs = []) {
   const rejected = finalApplications.filter((app) => ['rejected', 'no_response'].includes(normalizeStatus(app.application_status).canonical)).length;
 
   return {
-    jobsDiscovered: jobs.length,
-    vacanciesRanked: jobs.filter((job) => job.rank_score !== null && job.rank_score !== undefined || String(job.vacancy_status).toLowerCase() === 'ranked').length,
+    jobsDiscovered: currentJobs.length,
+    vacanciesRanked: currentJobs.filter((job) => job.rank_score !== null && job.rank_score !== undefined || String(job.vacancy_status).toLowerCase() === 'ranked').length,
     applicationsSent: submitted.length,
     drafts: buckets.Drafted,
     statusBuckets: buckets,

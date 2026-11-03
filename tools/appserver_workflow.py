@@ -57,6 +57,7 @@ ACTION_SKILLS = {
     "interview_preparation": ("interview", Path(".agents/skills/interview/SKILL.md")),
     "record_outcome": ("outcome", Path(".agents/skills/outcome/SKILL.md")),
 }
+NON_INTERACTIVE_ACTIONS = {"find_jobs", "rank_jobs"}
 ACTION_TERMINAL_RESULTS = {"completed", "partial", "failed", "needs_attention"}
 ACTION_RESULT_SCHEMA = {
     "type": "object", "additionalProperties": False,
@@ -431,6 +432,8 @@ class AppServerSession:
         self._stderr_reader = None
         self.current_thread_id = None
         self.current_turn_id = None
+        self.next_turn_approval_policy = "on-request"
+        self.next_turn_approval_policy = "on-request"
 
     def start(self):
         environment = os.environ.copy()
@@ -531,9 +534,11 @@ class AppServerSession:
         self.current_thread_id = thread_id
 
     def run_turn(self, thread_id: str, inputs: list[dict], sandbox_policy: dict, output_schema: dict, timeout: int, on_started):
+        approval_policy = getattr(self, "next_turn_approval_policy", "on-request")
+        self.next_turn_approval_policy = "on-request"
         response = self.request("turn/start", {
             "threadId": thread_id, "input": inputs, "cwd": str(self.cwd),
-            "sandboxPolicy": sandbox_policy, "approvalPolicy": "on-request",
+            "sandboxPolicy": sandbox_policy, "approvalPolicy": approval_policy,
             "outputSchema": output_schema,
         })
         turn_id = (response.get("turn") or {}).get("id")
@@ -1039,6 +1044,7 @@ class WorkflowController:
             with self.lock:
                 current = self._get_run_locked(run_id)
                 self._add_event_locked(current, "stage_started", f"Running the existing {skill_name} workflow with its scoped inputs.")
+            client.next_turn_approval_policy = "never" if action in NON_INTERACTIVE_ACTIONS else "on-request"
             result = client.run_turn(
                 thread_id,
                 [{"type": "text", "text": prompt}, {"type": "skill", "name": skill_name, "path": str(skill_path)}],
@@ -1052,6 +1058,9 @@ class WorkflowController:
             if snapshot.get("cancel_requested"):
                 with self.lock:
                     self._finish_cancelled_locked(self._get_run_locked(run_id))
+                return
+            if snapshot.get("non_interactive_request_denied"):
+                self._fail(run_id, "workflow approval policy", "the non-interactive workflow requested an operation or answer outside its automatic scope")
                 return
             if result.get("status") not in {"completed", "complete"}:
                 self._turn_interrupted(run_id, action.replace("_", " "), result.get("status", "interrupted"), result.get("raw"))
@@ -1110,9 +1119,9 @@ class WorkflowController:
             "Use the supplied structured result schema, report only existing artifacts, and set external_action_attempted to false.\n\n"
         )
         if action == "find_jobs":
-            scope = "Search using the saved search strategy and configured portal skills. Respect the chosen location and focus, recent-posting limits, deduplication, posting guards, portal-health checks, and per-stage budgets. Write only the existing saved-vacancy state and this run's workflow logs. Do not change the tracker, candidate profile, or application archive. Return completed only if the complete scrape workflow (including its state update) finished; use partial or needs_attention for an incomplete portal/workflow stage."
+            scope = "Search using the saved search strategy and configured portal skills. Respect the chosen location and focus, recent-posting limits, deduplication, posting guards, portal-health checks, and per-stage budgets. Write only the existing saved-vacancy state and this run's workflow logs. Do not change the tracker, candidate profile, or application archive. This action runs unattended: do not request user input or ask for permission to run individual operations. Use the supplied focus and location plus saved preferences; if a prerequisite, verifier, or operation is unavailable within the sandbox, stop and return needs_attention. Return completed only if the complete scrape workflow (including its state update) finished; use partial or needs_attention for an incomplete portal/workflow stage."
         elif action == "rank_jobs":
-            scope = "Rank saved unranked vacancies using the existing ranking workflow. Follow its selection limit and ranking criteria, fetch and guard posting bodies, require the independent posting-scorer delegation, and preserve existing ranking fields. Write only the existing saved-vacancy ranking state and this run's workflow logs. Return completed only if the required scoring and state update finished."
+            scope = "Rank saved unranked vacancies using the existing ranking workflow. Follow its selection limit and ranking criteria, fetch and guard posting bodies, require the independent posting-scorer delegation, and preserve existing ranking fields. Write only the existing saved-vacancy ranking state and this run's workflow logs. This action runs unattended: do not request user input or ask for permission to run individual operations. Use the supplied focus and limit plus saved preferences; if a prerequisite, verifier, or operation is unavailable within the sandbox, stop and return needs_attention. Return completed only if the required scoring and state update finished."
         elif action == "interview_preparation":
             scope = "Prepare the interview pack for exactly the selected tracked application, using its archived posting, submitted documents, and recorded outcomes. Follow the canonical interview workflow and do not invent candidate experience. Write only into the selected application's archive folder. Do not edit candidate profiles; if profile edits are suggested, leave them for a separate approved workflow. Return an artifact only if it exists."
         elif action == "record_outcome":
@@ -1125,7 +1134,10 @@ class WorkflowController:
         roots = [f"workflow_runs/{run_id}", f"workflow_runs/appserver_runs/{run_id}"]
         network = False
         if action in {"find_jobs", "rank_jobs"}:
-            roots.append("job_scraper/seen_jobs.json")
+            # App-server writable roots must be directories. It creates
+            # protected mount points beneath each root, which fails with a
+            # Not-a-directory error if the root is this JSON state file.
+            roots.append("job_scraper")
             network = True
         elif action == "interview_preparation":
             roots.append(f"documents/applications/{args['application']['archive_folder']}")
@@ -1201,6 +1213,10 @@ class WorkflowController:
             run["thread_id"] = thread_id
             _atomic_json(self._input_path(run_id), {"posting": "", "source_kind": input_value.get("source_kind")})
             self._add_event_locked(run, "fit_progress", "Evaluating posting integrity, eligibility, language, suitability, strengths, and gaps.")
+        # Each apply phase already has a fixed, restrictive sandbox. Let Codex
+        # run tools within that sandbox without creating a second per-command
+        # approval queue that can outlive the phase budget.
+        client.next_turn_approval_policy = "never"
         result = client.run_turn(
             thread_id, inputs, {"type": "readOnly", "networkAccess": False}, FIT_RESULT_SCHEMA,
             FIT_BUDGET_SECONDS, lambda turn_id: self._turn_started(run_id, turn_id, "fit"),
@@ -1300,6 +1316,7 @@ class WorkflowController:
             {"type": "skill", "name": "job-application-assistant", "path": str(self.project_root / ASSISTANT_SKILL)},
         ]
         self._record_stage(run_id, "drafting")
+        client.next_turn_approval_policy = "never"
         result = client.run_turn(
             thread_id, inputs, self._sandbox_for("drafting", run_id), DRAFT_RESULT_SCHEMA,
             DRAFT_BUDGET_SECONDS, lambda turn_id: self._turn_started(run_id, turn_id, "drafting"),
@@ -1325,11 +1342,13 @@ class WorkflowController:
             run["turn_id"] = None
             run["verification_passed"] = passed
             run["failed_checks"] = failed
+            run["result_summary"] = str(verification.get("summary", ""))[:1000]
+            run["result_artifacts"] = self._safe_artifact_paths(verification.get("artifacts", []))
             if not passed:
                 terminal = "failed" if verification.get("workflow_state") == "failed" or any(name in failed for name in ("independent_review_passed", "cv_pdf_compiled", "cover_letter_pdf_compiled")) else "needs_attention"
                 run["status"] = terminal
                 run["phase"] = "verification"
-                self._add_event_locked(run, terminal, "Drafts remain incomplete because mandatory review or PDF verification did not pass.", {"failed_checks": failed, "summary": verification.get("summary", "")})
+                self._add_event_locked(run, terminal, "Draft validation did not pass; review the failed checks and summary before retrying.", {"failed_checks": failed, "summary": run["result_summary"]})
                 self._release_active_locked(run)
                 return
             self._add_event_locked(run, "verification_passed", "Independent review, factual grounding, PDF, page-count, layout, visual, ATS, keyword, budget, and retry checks passed.")
@@ -1360,6 +1379,7 @@ class WorkflowController:
         client.resume_thread(thread_id)
         prompt = self._record_prompt(run_id, archive)
         self._record_stage(run_id, "recording")
+        client.next_turn_approval_policy = "never"
         result = client.run_turn(
             thread_id, [
                 {"type": "text", "text": prompt},
@@ -1492,8 +1512,14 @@ class WorkflowController:
                 run = self._get_run_locked(run_id)
                 operation = {"method": method, "params": params}
                 denied_by_policy = self._approval_out_of_scope(run, method, params) or approval_operation_forbidden(operation)
-                if denied_by_policy:
-                    reason = "The requested operation is outside this workflow stage's write scope or would contact/submit externally."
+                unattended = run.get("action") in NON_INTERACTIVE_ACTIONS
+                if denied_by_policy or unattended:
+                    if denied_by_policy:
+                        reason = "The requested operation is outside this workflow stage's write scope or would contact/submit externally."
+                    else:
+                        reason = "This workflow runs without per-operation prompts; operations requiring approval outside its sandbox are denied."
+                    if unattended:
+                        run["non_interactive_request_denied"] = True
                     response = self._approval_response(method, "deny")
                     self._add_event_locked(run, "tool_approval_denied_by_policy", "Codex requested an operation denied by the workflow's safety scope.", {"operation": operation, "reason": reason})
                     client = self.sessions.get(run_id)
@@ -1513,6 +1539,16 @@ class WorkflowController:
         elif method == "item/tool/requestUserInput":
             with self.lock:
                 run = self._get_run_locked(run_id)
+                if run.get("action") in NON_INTERACTIVE_ACTIONS:
+                    run["non_interactive_request_denied"] = True
+                    client = self.sessions.get(run_id)
+                    self._add_event_locked(run, "user_input_denied_by_policy", "The non-interactive workflow requested an answer instead of using its validated inputs.")
+                    if client:
+                        try:
+                            client.respond(protocol_id, error={"code": -32800, "message": "This workflow cannot pause for user input. Return needs_attention with the blocker."})
+                        except Exception:
+                            pass
+                    return
                 request_id = str(uuid.uuid4())
                 run.setdefault("pending_user_inputs", []).append({"id": request_id, "protocol_id": protocol_id, "method": method, "params": params, "status": "pending"})
                 if run.get("status") == "running":
@@ -1900,10 +1936,39 @@ class WorkflowController:
             self._release_active_locked(run)
 
     def _release_active_locked(self, run):
+        self._discard_pending_requests_locked(run)
         if self.ledger.get("active_run_id") == run.get("id"):
             self.ledger["active_run_id"] = None
         self._persist_locked()
         self._schedule_locked()
+
+    def _discard_pending_requests_locked(self, run):
+        approvals = list(run.get("pending_native_approvals", []))
+        user_inputs = list(run.get("pending_user_inputs", []))
+        if not approvals and not user_inputs:
+            return
+        client = self.sessions.get(run.get("id"))
+        for approval in approvals:
+            if client:
+                try:
+                    response = {"decision": "abort"} if approval.get("method") == "execCommandApproval" else self._approval_response(approval["method"], "deny")
+                    client.respond(approval["protocol_id"], response)
+                except Exception:
+                    pass
+        for request in user_inputs:
+            if client:
+                try:
+                    client.respond(request["protocol_id"], error={"code": -32800, "message": "The workflow ended before user input was received."})
+                except Exception:
+                    pass
+        run["pending_native_approvals"] = []
+        run["pending_user_inputs"] = []
+        self._add_event_locked(
+            run,
+            "pending_requests_discarded",
+            "The workflow ended before the pending approval or input could be handled; it was discarded and no action was approved.",
+            {"native_approvals": len(approvals), "user_inputs": len(user_inputs)},
+        )
 
     def _drop_session_if_idle(self, run_id):
         with self.lock:

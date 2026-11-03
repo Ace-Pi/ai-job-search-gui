@@ -30,6 +30,7 @@ When the user provides a job posting (URL or text), follow this workflow:
 - Ask the user if they want to proceed with an application
 
 ### Step 2: Tailor CV
+- For a CV-only request, use the bounded compiler in `/apply` Step 5a with a unique `workflow_runs/<run-id>` directory, stage `apply-pdf-cv`, and the same PDF checks. Stop after the default 3 repair attempts or the stage time budget; keep the source and any pre-existing PDF. The `05-cv-templates.md` compile command describes the engine, while `/apply` supplies the guarded invocation.
 - Before writing either document, derive `<company>_<role>` once by the **Subfolder naming** rule in `documents/README.md`; reuse that exact value for the CV, cover letter, and Step 3b archive path. If the rule says to stop because the derived name is empty, stop before creating any file.
 - Read the most relevant existing CV variant from `cv/` as a starting point
 - Follow the guidelines in `05-cv-templates.md`

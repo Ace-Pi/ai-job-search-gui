@@ -73,6 +73,40 @@ class LocalBridgeTests(unittest.TestCase):
         connection.close()
         return status, payload, response_headers
 
+    def test_reject_restore_preserves_saved_entry_and_demo_is_read_only(self):
+        root = self.temp_root()
+        path = root / "job_scraper/seen_jobs.json"
+        original = {"seen": {"example:1": {"status": "ranked", "rank_score": 75, "title": "Engineer"}}}
+        path.write_text(json.dumps(original))
+        store = DataStore(root, "live")
+        store.set_vacancy_disposition("example:1", "reject")
+        rejected = json.loads(path.read_text())["seen"]["example:1"]
+        self.assertEqual(rejected["status"], "rejected")
+        self.assertEqual(rejected["rank_score"], 75)
+        store.set_vacancy_disposition("example:1", "restore")
+        self.assertEqual(json.loads(path.read_text()), original)
+        before = path.read_bytes()
+        with self.assertRaises(PermissionError):
+            DataStore(root, "demo").set_vacancy_disposition("example:1", "reject")
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_vacancy_update_requires_current_token_origin_and_instance(self):
+        root = self.temp_root()
+        path = root / "job_scraper/seen_jobs.json"
+        path.write_text(json.dumps({"seen": {"example:1": {"status": "new"}}}))
+        server, store, origin = self.start_server(root, "live")
+        server.data_write_token = "fictional-data-token"
+        route = "/api/jobs/example%3A1/disposition"
+        headers = {"Origin": origin, "Content-Type": "application/json", "X-Bridge-Instance": store.instance_id}
+        body = {"disposition": "reject"}
+        port = server.server_address[1]
+        self.assertEqual(self.request(port, "POST", route, body=body, headers=headers)[0], 403)
+        headers["X-Data-Token"] = server.data_write_token
+        self.assertEqual(self.request(port, "POST", route, body=body, headers={**headers, "Origin": "https://example.invalid"})[0], 403)
+        self.assertEqual(self.request(port, "POST", route, body=body, headers={**headers, "X-Bridge-Instance": "stale"})[0], 409)
+        self.assertEqual(self.request(port, "POST", route, body=body, headers=headers)[0], 200)
+        self.assertEqual(json.loads(path.read_text())["seen"]["example:1"]["status"], "rejected")
+
     def test_demo_root_is_pinned_and_live_root_must_be_outside_demo(self):
         self.assertEqual(resolve_root("demo", "/definitely/not/the/demo/root"), DEMO_ROOT.resolve())
         with self.assertRaises(ValueError):

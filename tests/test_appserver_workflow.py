@@ -587,7 +587,8 @@ class AppServerWorkflowTests(unittest.TestCase):
         self.assertEqual(call["sandbox_policy"]["type"], "workspaceWrite")
         self.assertTrue(call["sandbox_policy"]["networkAccess"])
         roots = call["sandbox_policy"]["writableRoots"]
-        self.assertIn(str(root / "job_scraper/seen_jobs.json"), roots)
+        self.assertIn(str(root / "job_scraper"), roots)
+        self.assertNotIn(str(root / "job_scraper/seen_jobs.json"), roots)
         self.assertTrue(all("job_search_tracker.csv" not in item for item in roots))
         self.assertEqual(completed["new_vacancies"], 3)
         duplicate_run, is_duplicate = controller.create_action_run("find_jobs", {"focus": "data engineering", "location": "Birmingham"}, "find-1")
