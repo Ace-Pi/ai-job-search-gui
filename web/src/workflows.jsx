@@ -44,8 +44,18 @@ function failedCheckLabel(name) {
   if (name === 'keyword_coverage_checked') return 'Keyword coverage was not checked';
   if (name === 'workflow_budgets_respected') return 'Workflow time budget was exceeded';
   if (name === 'retry_limits_respected') return 'A retry limit was exceeded';
-  if (name.endsWith('_passed') || name.endsWith('_compiled')) return `${draftCheckLabel(name)} check failed`;
+  if (name.endsWith('_passed') || name.endsWith('_compiled')) return `${draftCheckLabel(name)} did not pass or was not completed`;
   return `${draftCheckLabel(name)} was not verified`;
+}
+
+function fitBlockerLabel(name) {
+  if (name === 'eligibility_confirmation_required') return 'Eligibility needs confirmation before drafting.';
+  if (name === 'eligibility_failed') return 'The posting eligibility requirements are not met.';
+  if (name === 'language_gate_failed') return 'The posting requires a language not listed in the candidate profile.';
+  if (name === 'assessment_incomplete') return 'The fit assessment is incomplete.';
+  if (name === 'company_or_role_missing') return 'The company or role could not be confirmed.';
+  if (name === 'posting_integrity_confirmation_required') return 'Review the posting integrity findings first.';
+  return name.replaceAll('_', ' ');
 }
 
 export function ActionLauncher({ action, data, target, mode, enabled, onClose, onStart }) {
@@ -132,6 +142,67 @@ function jsonText(value) {
   return JSON.stringify(value ?? {}, null, 2);
 }
 
+function ApplicationProgress({ run, verification }) {
+  const checks = verification?.draft?.checks || {};
+  const terminal = TERMINAL.has(run.status);
+  const validationPassed = Object.keys(checks).length > 0 && Object.values(checks).every((value) => value === true);
+  const fitApproved = run.fit_approval_decision === 'approve_drafting';
+  const eligibilityNeedsConfirmation = run.fit_eligibility_confirmation_required === true;
+  const reviewPassed = checks.independent_review_passed === true;
+  const layoutNotPassed = checks.cv_layout_passed === false && run.failed_checks?.includes('cv_layout_passed');
+  const budgetStopped = checks.workflow_budgets_respected === false && run.failed_checks?.includes('workflow_budgets_respected');
+  const recorded = run.application_record_drafted === true || run.status === 'completed';
+  const steps = [
+    {
+      title: 'Suitability approval',
+      state: eligibilityNeedsConfirmation ? 'attention' : fitApproved ? 'done' : run.status === 'awaiting_fit_approval' ? 'current' : 'pending',
+      status: eligibilityNeedsConfirmation ? 'Check required' : fitApproved ? 'Approved' : run.status === 'awaiting_fit_approval' ? 'Review needed' : 'Not reached',
+      detail: eligibilityNeedsConfirmation ? 'The assessment still requires eligibility confirmation.' : fitApproved ? 'Drafting was approved after the fit assessment.' : 'Review the read-only assessment before drafting.',
+    },
+    {
+      title: 'Drafts and independent review',
+      state: reviewPassed ? 'done' : terminal && run.phase === 'verification' ? 'attention' : run.phase === 'drafting' ? 'current' : 'pending',
+      status: reviewPassed ? 'Passed' : terminal && run.phase === 'verification' ? 'Not verified' : run.phase === 'drafting' ? 'In progress' : 'Waiting',
+      detail: reviewPassed ? 'The separate reviewer approved the drafts.' : 'The review result is not recorded as passed.',
+    },
+    {
+      title: 'Document checks',
+      state: validationPassed ? 'done' : terminal && run.phase === 'verification' ? 'attention' : run.phase === 'verification' ? 'current' : 'pending',
+      status: validationPassed ? 'Passed' : terminal && run.phase === 'verification' ? 'Needs attention' : run.phase === 'verification' ? 'In progress' : 'Waiting',
+      detail: [layoutNotPassed && 'CV layout did not pass', budgetStopped && 'the stage time limit was reached'].filter(Boolean).join('; ') || (validationPassed ? 'All required document checks passed.' : 'PDF, layout, and final checks must pass before recording.'),
+    },
+    {
+      title: 'Application record',
+      state: recorded ? 'done' : run.phase === 'recording' && !terminal ? 'current' : 'pending',
+      status: recorded ? 'Saved as draft' : run.phase === 'recording' ? terminal ? 'Needs attention' : 'In progress' : 'Not started',
+      detail: recorded ? 'The tracker and posting archive were updated as a draft.' : run.phase === 'verification' ? 'No tracker or archive changes were made.' : 'This starts only after every required check passes.',
+    },
+  ];
+
+  return <section className="application-progress" aria-label="Application progress">
+    <div className="eyebrow">Application progress</div>
+    <ol>{steps.map((step) => <li className={`progress-step progress-${step.state}`} key={step.title}>
+      <span className="progress-marker" aria-hidden="true">{step.state === 'done' ? '✓' : step.state === 'attention' ? '!' : '·'}</span>
+      <span className="progress-copy"><strong>{step.title}</strong><small>{step.detail}</small></span>
+      <em>{step.status}</em>
+    </li>)}</ol>
+  </section>;
+}
+
+function SavedDraftActions({ documents, onOpen }) {
+  if (!documents.length) return <p className="draft-documents-empty">No saved document links were returned for this run.</p>;
+  function label(document) {
+    const kind = document.path.startsWith('cv/') ? 'CV' : document.path.startsWith('cover_letters/') ? 'Cover letter' : document.title;
+    const format = document.extension === '.pdf' ? 'PDF' : 'source';
+    return `${kind} · ${format}`;
+  }
+  return <div className="draft-document-actions" aria-label="Open saved application documents">
+    {documents.map((document) => <button key={document.id} type="button" onClick={() => onOpen(document)} aria-label={`Open ${label(document)}`}>
+      <strong>{label(document)}</strong><small>{document.path.split('/').at(-1)}</small>
+    </button>)}
+  </div>;
+}
+
 function AssessmentCard({ run, assessment, action, token, instanceId, reload }) {
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -160,7 +231,9 @@ function AssessmentCard({ run, assessment, action, token, instanceId, reload }) 
     return <section className="approval-card"><div className="eyebrow">Outcome approval · read-only proposal</div><h3>{result.company} · {result.role}</h3><div className="fact-line"><span>Current tracker status</span><strong>{result.current_status}</strong></div><div className="fact-line"><span>Proposed tracker status</span><strong>{result.proposed_status}</strong></div><div className="fact-line"><span>Date</span><strong>{result.date || 'Not recorded'}</strong></div><div className="fact-line"><span>Tracker note</span><strong>{result.tracker_note || 'None'}</strong></div><div className="fact-line"><span>Archive changes</span><strong>{result.archive_changes?.join('; ') || 'None'}</strong></div><p>{result.summary}</p><details><summary>Review full assessment</summary><pre>{jsonText(result)}</pre></details><div className="approval-actions"><button className="button secondary" disabled={busy} onClick={() => decide('skip')}>Skip application</button><button className="button primary" disabled={busy} onClick={() => decide('approve')}>Approve outcome update</button></div>{error && <p className="workflow-error">{error}</p>}</section>;
   }
   const eligible = run.fit_approval_eligible === true;
-  return <section className="approval-card"><div className="eyebrow">Fit approval · read-only assessment</div><h3>{result.company} · {result.role_title}</h3><div className="fit-score-large">{result.overall_fit_score ?? '—'}<small>/ 100 suitability</small></div><p>{result.summary}</p><div className="fact-line"><span>Recommendation</span><strong>{result.recommendation || 'Not stated'}</strong></div><div className="fact-line"><span>Eligibility</span><strong>{result.eligibility?.verdict || 'Not recorded'}</strong></div><p>{result.eligibility?.summary}</p><div className="fact-line"><span>Language gate</span><strong>{result.language_gate?.verdict || 'Not recorded'}</strong></div><p>{result.language_gate?.summary}</p>{Array.isArray(result.strengths) && result.strengths.length > 0 && <><h4>Strengths</h4><ul>{result.strengths.map((item, index) => <li key={index}>{item}</li>)}</ul></>}{Array.isArray(result.gaps) && result.gaps.length > 0 && <><h4>Gaps</h4><ul>{result.gaps.map((item, index) => <li key={index}>{item}</li>)}</ul></>}{!eligible && <div className="notice warning-notice"><strong>Drafting is blocked.</strong><span>{(run.fit_approval_blocked_reasons || []).join(', ') || 'Eligibility or language criteria did not pass.'}</span></div>}<details><summary>Review full assessment</summary><pre>{jsonText(result)}</pre></details><div className="approval-actions"><button className="button secondary" disabled={busy} onClick={() => decide('skip')}>Skip application</button><button className="button primary" disabled={!eligible || busy} onClick={() => decide('approve_drafting')}>Approve Drafting</button></div>{error && <p className="workflow-error">{error}</p>}</section>;
+  const blockedReasons = (run.fit_approval_blocked_reasons || []).map(fitBlockerLabel);
+  const eligibilityConfirmationRequired = (run.fit_approval_blocked_reasons || []).includes('eligibility_confirmation_required');
+  return <section className="approval-card"><div className="eyebrow">Fit approval · read-only assessment</div><h3>{result.company} · {result.role_title}</h3><div className="fit-score-large">{result.overall_fit_score ?? '—'}<small>/ 100 suitability</small></div><p>{result.summary}</p><div className="fact-line"><span>Recommendation</span><strong>{result.recommendation || 'Not stated'}</strong></div><div className="fact-line"><span>Eligibility</span><strong>{result.eligibility?.verdict || 'Not recorded'}</strong></div><p>{result.eligibility?.summary}</p><div className="fact-line"><span>Language gate</span><strong>{result.language_gate?.verdict || 'Not recorded'}</strong></div><p>{result.language_gate?.summary}</p>{Array.isArray(result.strengths) && result.strengths.length > 0 && <><h4>Strengths</h4><ul>{result.strengths.map((item, index) => <li key={index}>{item}</li>)}</ul></>}{Array.isArray(result.gaps) && result.gaps.length > 0 && <><h4>Gaps</h4><ul>{result.gaps.map((item, index) => <li key={index}>{item}</li>)}</ul></>}{!eligible && <div className="notice warning-notice"><strong>Drafting is blocked.</strong><span>{blockedReasons.join(' ') || 'Eligibility or language criteria did not pass.'}{eligibilityConfirmationRequired && ' Update the candidate profile with confirmed details, skip this run, then start a new fit assessment.'}</span></div>}<details><summary>Review full assessment</summary><pre>{jsonText(result)}</pre></details><div className="approval-actions"><button className="button secondary" disabled={busy} onClick={() => decide('skip')}>Skip application</button><button className="button primary" disabled={!eligible || busy} onClick={() => decide('approve_drafting')}>Approve Drafting</button></div>{error && <p className="workflow-error">{error}</p>}</section>;
 }
 
 function NativeApproval({ run, approval, token, instanceId, reload }) {
@@ -203,7 +276,7 @@ function UserInputRequest({ run, request, token, instanceId, reload }) {
   })}/>{option.label || option.value}</label>)}</div> : null}{question.allowFreeResponse !== false && <textarea aria-label={`${question.header || question.id} response`} rows={2} value={(answers[question.id] || []).filter((item) => !question.options?.some((option) => item === (option.value || option.label))).join('\n')} onChange={(event) => setAnswers((current) => ({ ...current, [question.id]: [...(current[question.id] || []).filter((item) => !question.options?.some((option) => item === (option.value || option.label))), ...(event.target.value ? [event.target.value] : [])] }))} placeholder="Your answer"/>}</div>)}{error && <p className="workflow-error">{error}</p>}<button className="button primary" disabled={busy}>Send answers</button></form>;
 }
 
-export function ActivityPanel({ open, onClose, mode, enabled, token, instanceId, data, onRefreshData, onOpenDocument }) {
+export function ActivityPanel({ open, onClose, mode, enabled, token, instanceId, data, onRefreshData, onOpenDocument, onLaunchWorkflow }) {
   const [runs, setRuns] = useState([]);
   const [selectedId, setSelectedId] = useState('');
   const [selectedRun, setSelectedRun] = useState(null);
@@ -282,6 +355,44 @@ export function ActivityPanel({ open, onClose, mode, enabled, token, instanceId,
     catch (reason) { setError(reason.message || 'Cancellation failed.'); }
     finally { setBusy(false); }
   }
+  async function repairDrafts(run) {
+    setBusy(true); setError('');
+    try {
+      await fetchJson(`/api/workflows/runs/${run.id}/repair-drafts`, { method: 'POST', body: '{}' });
+      await reloadRun(run.id);
+    } catch (reason) { setError(reason.message || 'Could not continue draft repair.'); }
+    finally { setBusy(false); }
+  }
+  async function retryReview(run) {
+    setBusy(true); setError('');
+    try {
+      await fetchJson(`/api/workflows/runs/${run.id}/review-retry`, { method: 'POST', body: '{}' });
+      await reloadRun(run.id);
+    } catch (reason) { setError(reason.message || 'Could not retry the independent review.'); }
+    finally { setBusy(false); }
+  }
+  async function continueRecording(run) {
+    setBusy(true); setError('');
+    try {
+      await fetchJson(`/api/workflows/runs/${run.id}/continue-recording`, { method: 'POST', body: '{}' });
+      await reloadRun(run.id);
+    } catch (reason) { setError(reason.message || 'Could not continue application recording.'); }
+    finally { setBusy(false); }
+  }
+  async function retryFit(run) {
+    setBusy(true); setError('');
+    try {
+      const value = await fetchJson(`/api/workflows/runs/${run.id}/retry-fit`, {
+        method: 'POST', body: '{}', headers: { 'Idempotency-Key': crypto.randomUUID() },
+      });
+      setSelectedId(value.run.id);
+      await reloadRun(value.run.id);
+    } catch (reason) { setError(reason.message || 'Could not retry the fit assessment.'); }
+    finally { setBusy(false); }
+  }
+  function showDiagnostics() {
+    document.getElementById('run-diagnostics')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
   async function enableNotifications() {
     if (typeof Notification === 'undefined') return;
     setNotificationPermission(await Notification.requestPermission());
@@ -289,9 +400,17 @@ export function ActivityPanel({ open, onClose, mode, enabled, token, instanceId,
 
   const pendingCount = runs.reduce((count, run) => count + (WAITING.has(run.status) ? 1 : 0), 0);
   const current = selectedRun || runs.find((run) => run.id === selectedId);
-  const validationSummary = current?.result_summary || [...events].reverse().find((item) => ['failed', 'needs_attention'].includes(item.type) && typeof item.data?.summary === 'string')?.data.summary;
-  const runArtifactPaths = current?.result_artifacts || verification?.draft?.artifacts || [];
-  const runArtifacts = useMemo(() => runArtifactPaths.map((path) => data?.documents?.find((document) => document.path === path)).filter(Boolean), [runArtifactPaths, data]);
+  const validationSummary = current?.phase === 'recording'
+    ? TERMINAL.has(current.status) && (verification?.record?.summary || [...events].reverse().find((item) => ['failed', 'needs_attention', 'interrupted'].includes(item.type))?.message || 'Document validation passed, but application recording did not finish.')
+    : current?.result_summary || [...events].reverse().find((item) => ['failed', 'needs_attention', 'interrupted'].includes(item.type))?.data?.summary || [...events].reverse().find((item) => ['failed', 'needs_attention', 'interrupted'].includes(item.type))?.message;
+  const runArtifacts = useMemo(() => {
+    const paths = [
+      ...(Array.isArray(current?.result_artifacts) ? current.result_artifacts : []),
+      ...(Array.isArray(verification?.draft?.artifacts) ? verification.draft.artifacts : []),
+    ];
+    return [...new Set(paths)].map((path) => data?.documents?.find((document) => document.path === path)).filter(Boolean);
+  }, [current?.result_artifacts, verification?.draft?.artifacts, data?.documents]);
+  const currentJob = data?.jobs?.find((job) => job.vacancy_id === current?.vacancy_id);
   if (!open) return null;
   return <div className="workflow-backdrop activity-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
     <section className="activity-panel" role="dialog" aria-modal="true" aria-label="Workflow activity">
@@ -303,6 +422,28 @@ export function ActivityPanel({ open, onClose, mode, enabled, token, instanceId,
         <div className="workflow-run-detail">{current ? <>
           <div className="run-detail-heading"><div><div className="eyebrow">{ACTION_TITLES[current.action] || current.action?.replaceAll('_', ' ')}</div><h3>{current.application_company ? `${current.application_company} · ${current.application_role}` : current.assessment_company ? `${current.assessment_company} · ${current.assessment_role}` : current.vacancy_id ? `Vacancy ${current.vacancy_id}` : current.id}</h3></div><div className={`run-status state-${current.status?.replaceAll('_', '-')}`}>{statusLabel(current)}</div></div>
           <div className="run-stage-line"><span>Current stage</span><strong>{current.phase?.replaceAll('_', ' ') || (TERMINAL.has(current.status) ? 'Finished' : 'Queued')}</strong>{current.turn_id && <small>Turn {current.turn_id}</small>}</div>
+          {current.action === 'prepare_application' && <ApplicationProgress run={current} verification={verification}/>}
+          {current.action === 'prepare_application' && runArtifacts.length > 0 && <section className="run-draft-documents"><div className="eyebrow">Saved drafts · open to review</div><SavedDraftActions documents={runArtifacts} onOpen={(item) => { onClose(); onOpenDocument(item); }}/></section>}
+          {current.action === 'prepare_application' && ['failed', 'needs_attention'].includes(current.status) && current.phase === 'verification' && <section className="approval-card">
+            <div className="eyebrow">Next step</div><h3>{current.draft_repair_available || current.draft_review_retry_available ? 'Continue draft checks' : 'Review the saved drafts'}</h3>
+            <p>Your suitability approval is saved. Document checks stopped this application from becoming a ready draft. Nothing has been submitted.</p>
+            {current.fit_eligibility_confirmation_required && <div className="notice warning-notice"><strong>Eligibility still needs confirmation.</strong><span>{current.fit_eligibility_summary || 'The fit assessment did not confirm all eligibility requirements.'} Update the candidate profile and start a new assessment before using these drafts.</span></div>}
+            {current.draft_review_retry_available ? <><p>The independent review timed out. Retry it once using the saved CV and cover letter, with up to 10 minutes for review. If review passes, the app will continue the required document checks and record the application as drafted. Nothing will be submitted.</p><button className="button primary" disabled={busy} onClick={() => retryReview(current)}>{busy ? 'Retrying review…' : 'Retry review and continue'}</button></> : current.draft_repair_available ? <><p>Continue from the saved CV and cover letter. One repair attempt will fix the reported problems and run the required checks. Once they pass, the application will be recorded as drafted for you to review and submit yourself.</p><button className="button primary" disabled={busy} onClick={() => repairDrafts(current)}>{busy ? 'Starting repair…' : 'Repair drafts and continue'}</button></> : <p>{current.failed_checks?.includes('independent_review_passed') && current.failed_checks?.includes('workflow_budgets_respected') ? current.draft_review_retry_blocker : current.draft_repair_blocker || 'Open the saved documents below and ask for help resolving the validation summary.'}</p>}
+            <button type="button" className="text-button small diagnostics-jump" onClick={showDiagnostics}>View detailed checks and activity ↓</button>
+            {current.fit_eligibility_confirmation_required && currentJob && <button type="button" className="button secondary new-fit-button" onClick={() => { onClose(); onLaunchWorkflow('prepare_application', { job: currentJob }); }}>Start a new fit assessment</button>}
+          </section>}
+          {current.action === 'prepare_application' && ['failed', 'needs_attention', 'interrupted'].includes(current.status) && current.phase === 'recording' && <section className="approval-card">
+            <div className="eyebrow">Next step · application recording</div><h3>Your documents passed their checks</h3>
+            <p>The remaining step is to save the drafted application in the tracker and archive the posting, following the original application workflow. No new suitability assessment or document repair is needed.</p>
+            <p>See the recording result below for the blocker. Your saved CV and cover letter are available to review. Nothing has been submitted.</p>
+            {current.recording_continuation_available && <button className="button primary" disabled={busy} onClick={() => continueRecording(current)}>{busy ? 'Continuing…' : 'Continue recording'}</button>}
+          </section>}
+          {current.action === 'prepare_application' && current.retry_fit_available && <section className="approval-card">
+            <div className="eyebrow">Next step · fit assessment</div><h3>The fit assessment stopped</h3>
+            <p>{current.posting_handoff_reusable ? 'The posting was retrieved and checked. Retry will reuse that saved copy, so it will not fetch the posting again.' : current.source_kind === 'url' ? 'Retry will retrieve the posting from the saved vacancy URL again.' : 'Retry will use the saved posting text and repeat the read-only fit assessment.'} Drafting will remain paused until you review and approve a completed fit assessment.</p>
+            <button className="button primary" disabled={busy} onClick={() => retryFit(current)}>{busy ? 'Retrying…' : 'Retry fit assessment'}</button>
+          </section>}
+          {current.action === 'prepare_application' && current.status === 'completed' && <section className="approval-card"><div className="eyebrow">Next step</div><h3>Your application drafts are ready</h3><p>Review the CV and cover letter, then submit them through the employer's application page. This workflow recorded them as drafted; it did not apply for you. After submitting, use Record Outcome on the tracked application to record the submission date.</p>{currentJob?.url && <a className="button primary" href={currentJob.url} target="_blank" rel="noreferrer">Open original posting</a>}</section>}
           {current.status === 'awaiting_fit_approval' && <AssessmentCard run={current} assessment={assessment} action={fetchJson} token={token} instanceId={instanceId} reload={reloadRun}/>}
           {current.status === 'awaiting_posting_integrity_approval' && <AssessmentCard run={current} assessment={assessment} action={fetchJson} token={token} instanceId={instanceId} reload={reloadRun}/>}
           {current.status === 'awaiting_outcome_approval' && <AssessmentCard run={current} assessment={assessment} action={fetchJson} token={token} instanceId={instanceId} reload={reloadRun}/>}
@@ -310,11 +451,11 @@ export function ActivityPanel({ open, onClose, mode, enabled, token, instanceId,
           {!TERMINAL.has(current.status) && (current.pending_native_approvals || []).map((approval) => <NativeApproval key={approval.id} run={current} approval={approval} token={token} instanceId={instanceId} reload={reloadRun}/>)}
           {!TERMINAL.has(current.status) && (current.pending_user_inputs || []).map((request) => <UserInputRequest key={request.id} run={current} request={request} token={token} instanceId={instanceId} reload={reloadRun}/>)}
           {!TERMINAL.has(current.status) && <button className="button secondary cancel-run-button" disabled={busy} onClick={() => cancelRun(current)}>Cancel this workflow</button>}
-          {validationSummary && <section className="run-summary"><div className="eyebrow">Why it stopped</div><p>{validationSummary}</p></section>}
-          {current.failed_checks?.length > 0 && <section className="run-summary"><h4>Validation blocked completion</h4><ul>{current.failed_checks.map((check) => <li key={check}>{failedCheckLabel(check)}</li>)}</ul></section>}
+          {validationSummary && <section className="run-summary" id="run-diagnostics"><div className="eyebrow">{current.status === 'completed' ? 'Result' : 'Why it stopped'}</div><p>{validationSummary}</p></section>}
+          {current.phase === 'recording' && verification?.draft?.summary && <section className="run-summary"><div className="eyebrow">Document validation summary</div><p>{verification.draft.summary}</p></section>}
+          {current.failed_checks?.length > 0 && <section className="run-summary"><h4>Checks still needing verification</h4><p>Some checks may not have run after an earlier check stopped the workflow. See the summary for the actual blocker.</p><ul>{current.failed_checks.map((check) => <li key={check}>{failedCheckLabel(check)}</li>)}</ul></section>}
           {current.diagnostics?.length > 0 && <section className="run-summary"><h4>Diagnostics</h4><ul>{current.diagnostics.map((item, index) => <li key={index}>{item}</li>)}</ul></section>}
-          {runArtifacts.length > 0 && <section className="run-summary"><h4>Available artifacts</h4><div className="document-list">{runArtifacts.map((document) => <button key={document.id} className="document-link" onClick={() => onOpenDocument(document)}>{document.title} · {document.path}</button>)}</div></section>}
-          {verification?.draft?.checks && <section className="run-summary"><h4>Draft validation checks</h4><div className="check-grid">{Object.entries(verification.draft.checks).map(([key, passed]) => <span className={passed ? 'check-pass' : 'check-fail'} key={key}>{passed ? '✓' : '×'} {draftCheckLabel(key)}</span>)}</div></section>}
+          {verification?.draft?.checks && <section className="run-summary"><h4>Draft validation checks</h4><div className="check-grid">{Object.entries(verification.draft.checks).map(([key, passed]) => <span className={passed ? 'check-pass' : 'check-fail'} key={key}>{passed ? '✓' : '○'} {draftCheckLabel(key)}{passed ? '' : ' — not verified'}</span>)}</div></section>}
           {verification?.action && <section className="run-summary"><h4>Workflow validation</h4><pre>{jsonText(verification.action)}</pre></section>}
           <section className="run-summary"><h4>Recent activity</h4>{events.length ? <ol className="event-list">{[...events].reverse().slice(0, 30).map((item) => <li key={item.seq}><time>{new Date(item.at).toLocaleTimeString()}</time><span><strong>{item.type.replaceAll('_', ' ')}</strong><small>{item.message}</small>{item.data?.operation && <details><summary>Requested operation</summary><pre>{jsonText(item.data.operation)}</pre></details>}</span></li>)}</ol> : <p className="muted">Waiting for workflow events…</p>}</section>
         </> : <div className="empty-state"><strong>Select a workflow</strong><p>Progress, approvals, diagnostics, and recent activity will appear here.</p></div>}</div>

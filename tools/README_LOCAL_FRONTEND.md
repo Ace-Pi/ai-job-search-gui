@@ -80,27 +80,37 @@ enable those actions against a configured private workspace:
 python3 tools/start_local_frontend.py --mode live --workspace /path/to/private/ai-job-search --enable-workflows
 ```
 
-On a new installation, Live mode also requires the existing AI Job Search
+Completing profile setup does not enable workflow execution. Without workflow
+execution, the tracker, candidate profile, and documents remain read-only. The Find Jobs, Rank
+Jobs, and application workflow actions stay disabled unless the managed frontend is explicitly started with
+`--enable-workflows`. This opt-in is saved per port; to change it for an
+already configured service, stop that port and start it again with the flag.
+
+On a new installation, Live workflows also require the existing AI Job Search
 setup to be complete. If setup is incomplete, the service can still open that
-configured workspace in read-only mode, explains what to do, and does not start
-the Codex controller. Completing setup and restarting enables the configured
-workflow preference. Demo mode never constructs a controller and rejects run,
-approval, and user-input APIs.
+configured workspace, explains what to do, and does not start the Codex
+controller. Completing setup and restarting enables the configured workflow
+preference. Demo mode never constructs a controller and rejects run, approval,
+and user-input APIs.
 
 The browser does not accept skill names, shell commands, or free-form execution
-requests. The API accepts only the five named actions with validated inputs,
-checks the loopback host and browser origin, and requires a random per-process
-action token. Every data, document, and workflow request is tied to the current
-bridge instance; stale requests are rejected after a mode restart. It exposes no
-arbitrary filesystem endpoint.
+requests. Workflow APIs accept only the five named actions with validated
+inputs. The vacancy endpoint accepts only a saved vacancy key and a `reject` or
+`restore` disposition. Both require same-origin loopback requests and
+per-process tokens; every data, document, and workflow request is tied to the
+current bridge instance. Stale requests are rejected after a mode restart. No
+arbitrary filesystem endpoint is exposed.
 
 Prepare Application starts with a read-only fit assessment and waits for an
-explicit, versioned business approval before drafting. Its turns use the narrow
+explicit, versioned business approval before drafting. Its turns use a
 phase-specific sandbox without per-command approval pauses; any operation that
 needs access beyond that sandbox is denied. It uses saved posting text when
 available, then a unique archived description, and falls back to the original
-posting URL. Outcome recording also shows a read-only proposal and waits for a
-separate approval before the tracker or archive can be changed. Other native
+posting URL. URL retrieval hands the cleaned posting to fit evaluation as soon
+as the integrity check finishes. If a fit run stops after saving a clean
+handoff, Workflow Activity offers a retry that reuses that copy. Outcome
+recording also shows a read-only proposal and waits for a separate approval
+before the tracker or archive can be changed. Other native
 Codex tool approvals are displayed as their exact operation. External
 submissions, employer contact, and persistent permissions are never approved by
 the controller.
@@ -115,6 +125,16 @@ own required review and verification gates. The controller allows one active
 workflow. Its ignored `workflow_runs/appserver_ledger.json` stores bounded
 execution metadata, while inputs and results are kept under the ignored
 `workflow_runs/appserver_runs/` directory.
+
+### Recover a stopped application workflow
+
+Open **Activity** to review the saved drafts and the reason a workflow stopped.
+Depending on the completed checks, it can offer **Retry fit assessment**,
+**Repair drafts and continue**, **Retry review and continue**, or
+**Continue recording**. Each action preserves the earlier diagnostics and
+keeps the existing approval and document-verification gates. A completed
+application is saved as a draft; you still review and submit it yourself.
+See [the workflow guide](README_APPSERVER_WORKFLOW.md) for limits and details.
 
 ## Development
 

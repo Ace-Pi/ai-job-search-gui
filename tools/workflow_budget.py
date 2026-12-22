@@ -22,7 +22,7 @@ DEFAULT_SECONDS = {
     "apply-evaluate": 300,
     "apply-draft-cv": 600,
     "apply-draft-letter": 600,
-    "apply-review": 300,
+    "apply-review": 600,
     "apply-pdf-cv": 300,
     "apply-pdf-letter": 300,
 }

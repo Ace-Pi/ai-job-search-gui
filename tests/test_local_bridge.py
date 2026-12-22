@@ -271,10 +271,34 @@ class LocalBridgeTests(unittest.TestCase):
         self.assertEqual(connection.getresponse().status, 405)
         connection.close()
 
+    def test_unrecorded_workflow_drafts_are_previewable_without_becoming_applications(self):
+        root = self.temp_root()
+        report = root / "workflow_runs/appserver_runs/fictional-run/draft_verification.json"
+        report.parent.mkdir(parents=True)
+        (root / "cv/main_draft.tex").write_text("Fictional CV")
+        (root / "cv/main_draft.pdf").write_bytes(b"%PDF-fictional")
+        (root / "cover_letters/cover_draft.pdf").write_bytes(b"%PDF-fictional")
+        (root / "cv/outside.pdf").symlink_to("/etc/passwd")
+        report.write_text(json.dumps({"artifacts": [str(root / "cv/main_draft.tex"), "cover_letters/cover_draft.pdf", "/etc/passwd", "../private.pdf", "cv/outside.pdf"]}))
+        store = DataStore(root, "live")
+        snapshot = store.snapshot()
+        drafts = [doc for doc in snapshot["documents"] if "draft" in doc["path"]]
+        self.assertEqual({doc["path"] for doc in drafts}, {"cv/main_draft.tex", "cv/main_draft.pdf", "cover_letters/cover_draft.pdf"})
+        self.assertTrue(all(doc["application_ids"] == [] for doc in drafts))
+        self.assertEqual(len(snapshot["applications"]), 1)
+        for doc in drafts:
+            self.assertIsNotNone(store.document_bytes(doc["id"]))
+
     def test_workflow_api_requires_live_mode_origin_and_action_token(self):
         class FakeController:
             def list_runs(self):
                 return []
+
+            def repair_drafts(self, run_id):
+                return {"id": run_id, "status": "running", "phase": "drafting"}
+
+            def continue_recording(self, run_id):
+                return {"id": run_id, "status": "running", "phase": "recording"}
 
         token = "fictional-test-action-token"
         root = self.temp_root()
@@ -290,12 +314,12 @@ class LocalBridgeTests(unittest.TestCase):
         self.addCleanup(thread.join, 2)
         self.addCleanup(server.shutdown)
 
-        def post(payload, *, origin_header=origin, action_token=token):
+        def post(payload, *, origin_header=origin, action_token=token, path="/api/workflows/runs"):
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
             headers = {"Host": f"127.0.0.1:{port}", "Origin": origin_header, "Content-Type": "application/json", "X-Bridge-Instance": live_store.instance_id}
             if action_token:
                 headers["X-Action-Token"] = action_token
-            connection.request("POST", "/api/workflows/runs", body=json.dumps(payload), headers=headers)
+            connection.request("POST", path, body=json.dumps(payload), headers=headers)
             response = connection.getresponse()
             body = response.read()
             connection.close()
@@ -306,6 +330,20 @@ class LocalBridgeTests(unittest.TestCase):
         self.assertIn(b"Action is not available", body)
         self.assertEqual(post({"action": "find_jobs", "inputs": {"focus": "", "location": ""}}, action_token="")[0], 403)
         self.assertEqual(post({"action": "find_jobs", "inputs": {"focus": "", "location": ""}}, origin_header="https://attacker.invalid")[0], 403)
+        repair_path = "/api/workflows/runs/00000000-0000-4000-8000-000000000000/repair-drafts"
+        self.assertEqual(post({}, path=repair_path, action_token="")[0], 403)
+        self.assertEqual(post({}, path=repair_path, origin_header="https://attacker.invalid")[0], 403)
+        self.assertEqual(post({"command": "ignored"}, path=repair_path)[0], 400)
+        status, body = post({}, path=repair_path)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["run"]["phase"], "drafting")
+        record_path = "/api/workflows/runs/00000000-0000-4000-8000-000000000000/continue-recording"
+        self.assertEqual(post({}, path=record_path, action_token="")[0], 403)
+        self.assertEqual(post({}, path=record_path, origin_header="https://attacker.invalid")[0], 403)
+        self.assertEqual(post({"command": "ignored"}, path=record_path)[0], 400)
+        status, body = post({}, path=record_path)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["run"]["phase"], "recording")
 
         demo_store = DataStore(DEMO_ROOT, "demo")
         demo_server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(demo_store, Path(__file__).resolve().parents[1] / "web" / "dist", controller=FakeController(), action_token=token))

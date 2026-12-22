@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Read-only, loopback-only data bridge for the AI Job Search frontend.
+"""Loopback-only data bridge for the AI Job Search frontend.
 
-The bridge exposes a curated snapshot and opaque document IDs. It has no write,
-shell, workflow, or arbitrary-path endpoint. Demo mode is pinned to demo-fixtures;
-live mode requires an explicit private workspace root.
+The bridge exposes curated records, document previews and scoped workflow actions.
+Live mode can reject or restore saved vacancies. Demo mode is pinned to
+demo-fixtures and remains read-only; Live requires an explicit private workspace.
 """
 
 from __future__ import annotations
@@ -44,6 +44,11 @@ except ModuleNotFoundError:  # Supports the documented direct script invocation.
         setup_completion,
         validate_runtime_path,
     )
+
+try:
+    from tools.appserver_workflow import artifact_relative_path
+except ModuleNotFoundError:  # Supports the documented direct script invocation.
+    from appserver_workflow import artifact_relative_path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -691,6 +696,29 @@ class DataStore:
                     references.setdefault(reference, set()).add(app_id)
                     explicit.setdefault(reference, set()).add(app_id)
 
+        # Unfinished drafts have no tracker row yet. Their saved verification
+        # manifests identify documents without guessing an application match.
+        reports = sorted((self.root / "workflow_runs/appserver_runs").glob("*/draft_verification.json"))[-200:]
+        for report in reports:
+            report_relative = report.relative_to(self.root).as_posix()
+            safe_report = _safe_path(self.root, report_relative, ("workflow_runs/appserver_runs",))
+            if not safe_report or safe_report.stat().st_size > 1_000_000:
+                continue
+            try:
+                manifest = json.loads(safe_report.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            artifacts = manifest.get("artifacts", []) if isinstance(manifest, dict) else []
+            if not isinstance(artifacts, list):
+                continue
+            for artifact in artifacts[:30]:
+                relative = artifact_relative_path(self.root, artifact)
+                if relative is None:
+                    continue
+                path = _safe_path(self.root, relative, ("cv", "cover_letters"))
+                if path and path.suffix.lower() in DOCUMENT_EXTENSIONS and path.stat().st_size <= MAX_DOCUMENT_BYTES:
+                    references.setdefault(relative, set())
+
         allowed_files = _iter_allowed_files(
             self.root,
             DOCUMENT_DIRS,
@@ -1093,11 +1121,41 @@ def make_handler(store: DataStore, web_root: Path, *, controller=None, action_to
                         raise ValueError("Action is not available through this interface.")
                     return self._workflow_json(200 if duplicate else 202, {"run": run, "duplicate": duplicate})
 
-                match = re.fullmatch(r"api/workflows/runs/([0-9a-fA-F-]{36})/(business-approval|outcome-approval|cancel|approvals/([0-9a-fA-F-]{36})|user-input/([0-9a-fA-F-]{36}))", route)
+                match = re.fullmatch(r"api/workflows/runs/([0-9a-fA-F-]{36})/(business-approval|outcome-approval|repair-drafts|review-retry|continue-recording|retry-fit|cancel|approvals/([0-9a-fA-F-]{36})|user-input/([0-9a-fA-F-]{36}))", route)
                 if not match:
                     return self._workflow_json(404, {"error": "Unknown workflow route."})
                 run_id, action, approval_id, input_id = match.groups()
-                if action == "business-approval":
+                if action == "retry-fit":
+                    if payload:
+                        raise ValueError("Fit retry takes an empty object.")
+                    source_run = controller.get_run(run_id)
+                    fallback_posting = None
+                    if not source_run.get("posting_handoff_reusable"):
+                        vacancy_id = source_run.get("vacancy_id")
+                        if not isinstance(vacancy_id, str):
+                            return self._workflow_json(409, {"error": "The saved vacancy is no longer available for retry."})
+                        data = store.snapshot(refresh=True)
+                        job = next((item for item in data["jobs"] if item["vacancy_id"] == vacancy_id), None)
+                        if job is None:
+                            return self._workflow_json(409, {"error": "Selected vacancy changed. Refresh data and select it again."})
+                        if job.get("vacancy_status", "").casefold() == "rejected":
+                            return self._workflow_json(409, {"error": "Restore this vacancy from All saved jobs before retrying its fit assessment."})
+                        fallback_posting = _posting_for_job(job, store)
+                    run, duplicate = controller.retry_fit(run_id, request_key, fallback_posting=fallback_posting)
+                    return self._workflow_json(200 if duplicate else 202, {"run": run, "duplicate": duplicate})
+                elif action == "continue-recording":
+                    if payload:
+                        raise ValueError("Continue recording takes an empty object.")
+                    run = controller.continue_recording(run_id)
+                elif action == "repair-drafts":
+                    if payload:
+                        raise ValueError("Draft repair takes an empty object.")
+                    run = controller.repair_drafts(run_id)
+                elif action == "review-retry":
+                    if payload:
+                        raise ValueError("Review retry takes an empty object.")
+                    run = controller.retry_review(run_id)
+                elif action == "business-approval":
                     if set(payload) - {"decision", "vacancy_id", "assessment_version"} or not isinstance(payload.get("decision"), str):
                         raise ValueError("Fit approval requires a decision and its vacancy/assessment versions.")
                     run = controller.business_decision(run_id, payload["decision"], vacancy_id=payload.get("vacancy_id"), assessment_version=payload.get("assessment_version"))

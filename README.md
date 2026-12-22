@@ -4,6 +4,36 @@ This repository is an independent, community-maintained GUI and Codex integratio
 
 The original MIT licence and copyright notice are retained in [LICENSE](LICENSE). See [COMMUNITY_ADAPTATION.md](COMMUNITY_ADAPTATION.md) for maintenance boundaries and upstream links.
 
+> [!IMPORTANT]
+> **Looking for the graphical app? Start with the [GUI setup guide](tools/README_LOCAL_FRONTEND.md).**
+> It covers Demo Mode, connecting your private workspace, and enabling Codex workflows.
+> The Claude command-line instructions further down describe the original project.
+
+## Try the GUI
+
+Install the GUI dependencies and open the local app:
+
+```bash
+npm install
+python3 tools/start_local_frontend.py
+```
+
+You need Node.js with npm and Python 3.10+. A fresh installation opens in
+fictional, read-only **Demo Mode**, with no candidate profile, portal credentials,
+or Codex login required.
+
+**[Open the full GUI setup guide →](tools/README_LOCAL_FRONTEND.md)**
+
+| What you want to do | Start here |
+|---|---|
+| Explore the interface with fictional records | [Demo quick start](tools/README_LOCAL_FRONTEND.md#quick-start) |
+| View your own saved jobs and applications | [Connect a private Live workspace](tools/README_LOCAL_FRONTEND.md#live-workspace) |
+| Run searches, ranking, and application workflows | [Enable Live workflows](tools/README_LOCAL_FRONTEND.md#live-workflows) |
+
+Keep personal career data in a **separate private workspace**. The GUI displays
+vacancies saved by your configured portals. See [maintenance boundaries and
+upstream attribution](COMMUNITY_ADAPTATION.md) before using Live mode.
+
 <p align="center">
   <img src="assets/readme/hero.svg" alt="AI Job Search. Pip the courier bird carries an application along a flight path to its destination. The job search that runs on your machine." width="100%">
 </p>
@@ -35,7 +65,9 @@ The original MIT licence and copyright notice are retained in [LICENSE](LICENSE)
   &nbsp;&nbsp;&nbsp;
   <a href="#customization"><b>Customization</b></a>
   &nbsp;&nbsp;&nbsp;
-  <a href="SETUP.md"><b>Setup guide</b></a>
+  <a href="tools/README_LOCAL_FRONTEND.md"><b>GUI setup guide</b></a>
+  &nbsp;&nbsp;&nbsp;
+  <a href="SETUP.md"><b>Original workflow setup</b></a>
 </p>
 
 > [!NOTE]
@@ -78,24 +110,9 @@ The core workflow (self-profiling, fit evaluation, and the drafter-reviewer appl
 
 The framework encodes career guidance best practices, including structured evaluation criteria, forward-looking cover letter framing, and optional salary benchmarking.
 
-## Codex GUI community adaptation
-
-This source snapshot also includes an optional local GUI and Codex compatibility layer. The original workflows, portal skills, and setup guide remain the foundation; the GUI displays vacancies saved by whichever compatible portals you configure. Read [the maintenance boundaries and setup notes](COMMUNITY_ADAPTATION.md) before using Live mode. You can explore the interface first in fictional, read-only Demo Mode.
-
-### Try the GUI
-
-Install the GUI dependencies and start the local app:
-
-```bash
-npm install
-python3 tools/start_local_frontend.py
-```
-
-A fresh installation opens in fictional, read-only Demo Mode. It needs no candidate profile, portal credentials, or Codex login. For Live mode, finish the original setup in a separate private workspace and pass its path to the launcher; see [the local frontend guide](tools/README_LOCAL_FRONTEND.md). Keep personal career data out of this public source checkout.
-
 ## Original Claude workflow quick start
 
-The following section describes the original project's Claude Code workflows. To set up this GUI/Codex adaptation, use the Demo and Live instructions above. The original job-search workflow instructions remain here with upstream attribution.
+The following section describes the original project's Claude Code workflows. To set up this GUI/Codex adaptation, start with the [GUI setup guide](tools/README_LOCAL_FRONTEND.md) above. The original job-search workflow instructions remain here with upstream attribution.
 
 > 🎥 **Prefer to see it in action first?** [The Next New Thing did a hands-on walkthrough](https://www.youtube.com/watch?v=HoVxjMNFYv4) of how the workflow is actually used, from setup to a finished application (recorded August 2026 - commands may have evolved since).
 

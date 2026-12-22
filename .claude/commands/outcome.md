@@ -1,6 +1,6 @@
 # /outcome - Record the Result of an Application
 
-You are recording what happened to a job application: progress updates (interview invitations, stages completed, offers) and final resolutions (hired, rejected, no response). The data lands in two places the framework already reads but nothing systematically writes:
+You are recording what happened to a job application: progress updates (interview invitations, stages completed, offers) and final resolutions (hired, rejected, no response, or withdrawn by the candidate or employer). The data lands in two places the framework already reads but nothing systematically writes:
 
 - `job_search_tracker.csv` - the status column that `/scrape` and `/rank` use for dedup and exclusion
 - `documents/applications/<company>_<role>/` - the per-application archive (posting, submitted drafts, `outcome.md`) that `/setup` Path A mines to calibrate `04-job-evaluation.md` and surface STAR candidates
@@ -56,10 +56,11 @@ Canonical spellings for the tracker CSV `status` column (underscores, never spac
 - **Final** (application closed): `hired`, `rejected`, `no_response`, `offer_declined`, `withdrawn`
 - **Open**: everything else, `drafted` included — a row is active until its status is one of the **Final** values.
 - **`drafted`** is open but distinct — nothing was sent, so no follow-up is ever due.
+- **`withdrawn`** means the candidate or employer withdrew the application or vacancy. Identify who initiated it in the dated tracker note and archive notes.
 - Readers must also accept the legacy space spellings `no response` and `offer declined` on read, so that existing trackers keep working without a migration. Never write them — they are the same values as `no_response` and `offer_declined`, not separate statuses, equally **Final**, and every rule that names one applies to the other.
 
 > Distinct from the archive `Status:` enum in `documents/README.md`
-> (`in_progress` | `hired` | `offer_declined` | `rejected` | `no_response` | `interview_only`),
+> (`in_progress` | `hired` | `offer_declined` | `rejected` | `no_response` | `interview_only` | `withdrawn`),
 > which describes the per-application `outcome.md` file, not this column. The two enums
 > are never written to the same field.
 
@@ -79,6 +80,7 @@ Ask the user what happened, then classify:
 - `rejected` - explicit rejection at any stage
 - `no_response` - no reply; if the user is unsure whether to call it, note how long it has been since the last contact and let them decide - do not impose a cutoff
 - `interview_only` - reached interviews but the process stalled or was abandoned without an explicit rejection
+- `withdrawn` - the candidate or employer withdrew the application or vacancy; identify the initiator in Notes
 
 Also collect, without interrogating - one or two open questions are enough:
 - Dates for the stages reached
@@ -170,7 +172,7 @@ Create or update `documents/applications/<company>_<role>/`. All content here is
 ```markdown
 # Outcome: <Company> — <Role>
 
-**Status:** in_progress | hired | offer_declined | rejected | no_response | interview_only
+**Status:** in_progress | hired | offer_declined | rejected | no_response | interview_only | withdrawn
 
 **Date resolved:** YYYY-MM-DD   <- only when resolved; omit while in_progress
 

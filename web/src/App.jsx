@@ -622,6 +622,6 @@ export default function App() {
     {selectedApplication && <ApplicationDetails app={selectedApplication} data={data} onClose={() => setSelectedApplication(null)} onSelectJob={openJob} onOpenDocument={setSelectedDocument} onLaunchWorkflow={launchWorkflow} workflowsEnabled={workflowEnabled}/>}
     <DocumentViewer document={selectedDocument} onClose={() => setSelectedDocument(null)} instanceId={bridgeStatus?.instance_id}/>
     <ActionLauncher action={workflowAction?.action} target={workflowAction?.target} data={data} mode={activeMode} enabled={workflowEnabled} onClose={() => setWorkflowAction(null)} onStart={startWorkflow}/>
-    <ActivityPanel open={activityOpen} onClose={() => setActivityOpen(false)} mode={activeMode} enabled={workflowEnabled} token={actionToken} instanceId={bridgeStatus?.instance_id} data={data} onRefreshData={load} onOpenDocument={setSelectedDocument}/>
+    <ActivityPanel open={activityOpen} onClose={() => setActivityOpen(false)} mode={activeMode} enabled={workflowEnabled} token={actionToken} instanceId={bridgeStatus?.instance_id} data={data} onRefreshData={load} onOpenDocument={setSelectedDocument} onLaunchWorkflow={launchWorkflow}/>
   </div>;
 }

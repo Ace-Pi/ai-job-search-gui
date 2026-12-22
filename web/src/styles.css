@@ -326,6 +326,21 @@ td small { display: block; max-width: 230px; margin-top: 4px; overflow: hidden; 
 .run-stage-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 10px; margin-bottom: 14px; border: 1px solid #edf0f4; border-radius: 8px; background: #fbfcfd; color: #9199a7; font-size: 9px; }
 .run-stage-line strong { color: #59657a; font-weight: 650; text-transform: capitalize; }
 .run-stage-line small { margin-left: auto; color: #a0a7b3; }
+.application-progress { margin: 9px 0 12px; padding: 10px 12px; border: 1px solid #e9ecf2; border-radius: 9px; background: #fff; }
+.application-progress ol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 7px 0 0; padding: 0; list-style: none; }
+.progress-step { min-width: 0; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: 6px; padding: 7px; border: 1px solid #edf0f4; border-radius: 7px; background: #fbfcfd; }
+.progress-marker { width: 16px; height: 16px; display: grid; place-items: center; border-radius: 50%; background: #eef0f4; color: #858e9e; font-size: 10px; font-weight: 750; }
+.progress-copy { min-width: 0; display: grid; gap: 2px; }
+.progress-copy strong { color: #59657a; font-size: 9px; font-weight: 680; }
+.progress-copy small { color: #8790a0; font-size: 8px; line-height: 1.4; }
+.progress-step em { padding-top: 2px; color: #818a99; font-size: 8px; font-style: normal; text-align: right; }
+.progress-done .progress-marker { background: #e6f5ef; color: #2f8268; }
+.progress-done em { color: #31826a; }
+.progress-attention { border-color: #f0dfc2; background: #fffdf8; }
+.progress-attention .progress-marker { background: #fff0d4; color: #aa7422; }
+.progress-attention em { color: #a16b1f; }
+.progress-current .progress-marker { background: #e8edff; color: #526fc7; }
+.progress-current em { color: #526fc7; }
 .approval-card, .run-summary { margin: 12px 0; padding: 13px 14px; border: 1px solid #e9ecf2; border-radius: 10px; background: #fff; }
 .approval-card { border-color: #dfe6fb; background: #fafbff; }
 .approval-card h3, .run-summary h4 { margin: 5px 0 8px; color: #4a566b; font-size: 12px; }
@@ -339,6 +354,17 @@ td small { display: block; max-width: 230px; margin-top: 4px; overflow: hidden; 
 .fit-score-large { margin: 8px 0; color: #4e69c3; font-size: 28px; font-weight: 760; }
 .fit-score-large small { margin-left: 7px; color: #8992a3; font-size: 9px; font-weight: 500; }
 .cancel-run-button { margin: 5px 0 12px !important; }
+.run-draft-documents { margin: 8px 0 12px; padding: 9px 11px; border: 1px solid #e9ecf2; border-radius: 9px; background: #fff; }
+.run-draft-documents .draft-document-actions { margin-top: 6px; }
+.draft-document-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 7px; }
+.draft-document-actions button { min-width: 0; display: grid; gap: 3px; padding: 8px 9px; border: 1px solid #e7ebf3; border-radius: 7px; background: #fff; color: #59657a; text-align: left; cursor: pointer; }
+.draft-document-actions button:hover { border-color: #cfd8f2; background: #f7f8ff; }
+.draft-document-actions strong { font-size: 9px; font-weight: 680; }
+.draft-document-actions small, .draft-documents-empty { overflow: hidden; color: #9098a8; text-overflow: ellipsis; white-space: nowrap; font-size: 8px; }
+.draft-documents-empty { margin: 7px 0 0 !important; }
+.diagnostics-jump { margin-top: 9px; }
+.new-fit-button { margin-top: 8px !important; }
+#run-diagnostics { scroll-margin-top: 14px; }
 .run-summary h4 { margin-top: 0; }
 .check-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 11px; }
 .check-grid span { font-size: 9px; }
@@ -440,5 +466,6 @@ td small { display: block; max-width: 230px; margin-top: 4px; overflow: hidden; 
   .activity-layout { grid-template-columns: 1fr; grid-template-rows: minmax(145px, 24vh) minmax(0,1fr); }
   .workflow-run-list { border-right: 0; border-bottom: 1px solid #edf0f4; }
   .workflow-run-detail { padding: 16px 14px 25px; }
+  .application-progress ol { grid-template-columns: 1fr; }
   .check-grid { grid-template-columns: 1fr; }
 }

@@ -43,7 +43,7 @@ never blocks. The archive gets counts only (see /apply Step 6b); excerpts are
 for the terminal.
 
 Usage:
-  python3 tools/posting_guard.py [--in FILE] [--html|--text] [--out FILE] [--json]
+  python3 tools/posting_guard.py [--in FILE] [--html|--text] [--out FILE|--handoff FILE] [--json]
 
 Input is `--in FILE` or stdin, decoded as UTF-8 with replacement. With --html,
 bytes that are not valid UTF-8 are decoded by the charset the page declares
@@ -53,12 +53,15 @@ for a saved page and --text for portal CLI output, pasted or archived text;
 without either the mode is guessed from the content, which is a fallback, not
 a documented path. Output: the verdict line, a `--- findings ---` block (JSON
 with --json), then `--- text ---` and the cleaned text, or `saved=<path>` when
---out is given. Exit 0 whenever the input could be read; 2 when --in cannot.
+--out is given. `--handoff` atomically saves the cleaned text, findings, and
+optional retrieval metadata as one JSON file. Exit 0 whenever the input could
+be read; 2 when --in cannot.
 """
 
 import argparse
 import html
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -497,9 +500,14 @@ def main(argv=None) -> int:
     mode.add_argument("--html", action="store_const", const="html", dest="mode")
     mode.add_argument("--text", action="store_const", const="text", dest="mode")
     parser.add_argument("--out", type=Path, default=None, help="write the cleaned text here instead of stdout")
+    parser.add_argument("--handoff", type=Path, default=None, help="atomically save cleaned text and findings as a JSON handoff")
+    parser.add_argument("--source-url", default="", help="retrieved posting URL to include in a handoff")
+    parser.add_argument("--fetch-method", default="", help="retrieval method to include in a handoff")
     parser.add_argument("--json", action="store_true", help="print findings as JSON")
     parser.set_defaults(mode="auto")
     args = parser.parse_args(argv)
+    if args.out is not None and args.handoff is not None:
+        parser.error("--out and --handoff cannot be used together")
 
     try:
         raw = _read_input(args.infile, args.mode)
@@ -515,6 +523,21 @@ def main(argv=None) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(cleaned + "\n", encoding="utf-8")
         print(f"saved={args.out}")
+    elif args.handoff is not None:
+        args.handoff.parent.mkdir(parents=True, exist_ok=True)
+        handoff = {
+            "version": 1,
+            "verdict_line": findings["verdict"],
+            "verdict": findings["verdict"],
+            "findings": findings,
+            "cleaned_text": cleaned,
+            "source_url": args.source_url,
+            "fetch_method": args.fetch_method,
+        }
+        temporary = args.handoff.with_name(f".{args.handoff.name}.{os.getpid()}.tmp")
+        temporary.write_text(json.dumps(handoff, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(args.handoff)
+        print(f"handoff={args.handoff}")
     else:
         print("--- text ---")
         print(cleaned)

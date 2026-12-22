@@ -29,21 +29,37 @@ available.
 1. `POST /runs` accepts one pasted posting or an `http(s)` posting URL. Pasted
    text passes through `tools/posting_guard.py` before Codex reads it. Flagged
    text waits for `continue_with_posting` or `skip`.
-2. Codex evaluates the posting in a read-only app-server turn. A structured fit
-   assessment is saved under the private `workflow_runs/appserver_runs/` area.
-   The run waits in `awaiting_fit_approval`. `GET /runs/{id}/assessment` returns
-   the full assessment.
-3. `POST /runs/{id}/business-approval` with `approve_drafting` starts a new turn
+2. URL retrieval runs as a separate read-only step. As soon as the posting passes
+   the integrity gate, the cleaned text and findings are handed to the fit step.
+   Retrieval and fit share the existing 300-second budget. If that budget expires
+   after a clean handoff, the failed run keeps the checked posting so Retry can
+   evaluate it without fetching the page again.
+3. Codex evaluates the checked posting in a read-only app-server turn. A
+   structured fit assessment is saved under the private
+   `workflow_runs/appserver_runs/` area. The run waits in `awaiting_fit_approval`.
+   `GET /runs/{id}/assessment` returns the full assessment.
+4. `POST /runs/{id}/business-approval` with `approve_drafting` starts a new turn
    in the same Codex thread. `skip` cancels the workflow. An eligibility or
    required-language failure disables drafting.
-4. Drafting, independent review, PDF compilation, page-count, layout, visual,
+5. Drafting, independent review, PDF compilation, page-count, layout, visual,
    ATS, keyword, grounding, budget, and retry checks must all report success.
    Draft-turn writable roots exclude the tracker and application archive.
-5. Only after those checks pass does a separate same-thread turn get writable
-   access to `job_search_tracker.csv` and the expected posting archive path. The
+   If the independent-review stage alone exhausts its budget, the activity
+   panel can offer one review-only continuation on the preserved drafts. It
+   uses a new `workflow_runs/<id>/review-retry-1` budget directory and a
+   600-second review limit; the original diagnostics remain intact. It does not
+   bypass the independent reviewer or any later document check.
+6. Only after those checks pass does a separate same-thread turn get writable
+   access for `job_search_tracker.csv` and the expected posting archive path. The
    workflow is `completed` only after that turn reports a drafted record and an
    archive written or retained. There is no submission or employer-contact
    endpoint.
+
+The recording sandbox takes directory roots: the project directory (where the
+tracker lives) and the posting archive directory. Passing either output file as
+a root causes Bubblewrap's "Not a directory" failure before tools can run.
+The recording prompt restricts writes to canonical Step 6b's tracker and posting
+archive; the directory sandbox itself does not enforce that file-level scope.
 
 Native Codex approvals are separate from the business fit decision. Prepare
 Application runs each read, draft, and recording turn without per-operation
@@ -85,6 +101,41 @@ questions without treating them as either native tool approval or fit approval.
   app-server question IDs.
 - `POST /runs/{id}/cancel` body: `{}`. Active turns are interrupted through
   `turn/interrupt` using the stored thread and current turn IDs.
+- `POST /runs/{id}/repair-drafts` body: `{}`. After failed draft validation,
+  explicitly request one repair session in the same approved thread. The
+  original validation report and stage logs are preserved; the repair uses
+  `workflow_runs/{id}/repair-1` with the canonical stage limits. It cannot run
+  alongside another workflow, bypass an exhausted limit, repeat, or resume
+  after recording started. Every required check must pass before recording.
+- `POST /runs/{id}/review-retry` body: `{}`. Available once when independent
+  review exhausted its recorded budget before document checks or recording.
+  It reuses the saved source drafts, approved fit assessment, and cleaned
+  posting, then runs a fresh independent review with a 600-second limit and the
+  remaining mandatory document checks. It preserves the original report and
+  budget files and cannot repeat or run alongside another workflow.
+- `POST /runs/{id}/continue-recording` body: `{}`. The activity panel exposes
+  **Continue recording** when verified drafts reached an unfinished recording
+  step. It invokes the same canonical Step 6b in the same thread, with its
+  existing tracker matching and archive-retention rules. It does not reassess
+  eligibility or regenerate documents. The saved verification is rechecked
+  before starting; concurrent continuation requests are rejected.
+- `POST /runs/{id}/retry-fit` body: `{}`. Available only for a failed or
+  interrupted fit assessment before drafting approval. It reuses a clean saved
+  posting handoff when available; otherwise it starts again from the saved
+  vacancy. The activity panel exposes **Retry fit assessment** for eligible
+  runs.
+
+When independent review stops at its time limit, the activity panel offers one
+**Retry review and continue** action on the saved drafts. Other eligible draft
+validation failures can show **Repair drafts and continue**. The panel shows
+the saved documents and a summary of the blocker. A false check
+means it did not pass or was not performed; it does not necessarily identify
+another failure. If the repair cannot finish, the panel explains that the
+repair or review-retry attempt was used and directs the user to the saved drafts
+for further help.
+When recording stops, **Why it stopped** shows the recording result; the earlier
+document validation summary is displayed separately. An unverified eligibility
+note in that earlier summary is not a new eligibility failure.
 
 ## Persistence and recovery
 
