@@ -39,6 +39,63 @@ restart; it does not copy or merge data. Switching is refused while any
 workflow is queued, running, awaiting input, or awaiting approval. Interrupted
 work is never resumed automatically.
 
+## Foreground and process managers (Linux)
+
+On Linux, the default command still builds the UI and starts a detached background
+service. For a terminal or a non-interactive process manager, keep the launcher attached with:
+
+```bash
+/usr/bin/python3 /absolute/path/to/ai-job-search/tools/start_local_frontend.py --foreground --no-browser
+```
+
+Use the actual absolute project path. On a standard Linux Python installation,
+`python3` also works; the launcher requires the standard `ctypes` module, Linux
+`/proc`, and PID descriptor support (Python 3.9+ and Linux 5.3+). Node/npm and the
+frontend dependencies must already be installed and available on the manager's
+`PATH`. The working directory can be anywhere. No terminal or stdin is needed.
+`--no-browser` prevents a browser launch. All existing workspace, mode, and
+workflow options also work with `--foreground`.
+
+In foreground mode, build and service logs go to stdout/stderr and the launcher
+stays running until the bridge exits. Ctrl+C (SIGINT), SIGTERM, and `--stop`
+shut down the service and its owned children, including children in separate
+process sessions. The bridge gets up to 18 seconds to record interrupted Codex
+turns, followed by bounded child cleanup. Allow at least 30 seconds before a
+process manager force-kills the launcher. Signal exits use status 130 for
+SIGINT and 143 for SIGTERM; startup errors return a nonzero status. Mode
+switches keep the same managed service and launcher alive.
+
+`--stop` works for both launch modes and waits for shutdown to finish before
+reporting success. The PID file records the supervisor and is removed after
+cleanup; the saved JSON configuration and logs remain. Background logs go to
+`workflow_runs/frontend/service-PORT.log`. The per-port `.lock` file remains on
+disk intentionally; the operating system releases its lock when the supervisor
+exits. A stale lock file does not prevent restarting.
+
+Concurrent starts are locked per port. A matching background launch reports
+that the service is already running. Foreground mode refuses an existing
+service because it cannot take ownership of that process. A busy port or a
+service with a different workspace/configuration causes a clear error without
+stopping its owner. Use `--port 8766` (also on `--stop`) to choose another port.
+Build failures and readiness timeouts clean up owned children and PID files.
+SIGKILL or a power failure cannot run cleanup; use SIGTERM for a managed stop.
+
+Run the launcher and existing backend regression tests with a complete Linux
+Python installation:
+
+```bash
+/usr/bin/python3 -m unittest tests.test_start_local_frontend tests.test_frontend_runtime tests.test_local_bridge tests.test_appserver_workflow
+npm test
+```
+
+These tests need permission to open loopback sockets. They exercise real
+foreground/background startup, signals, duplicate and conflicting launches,
+startup failure cleanup, descendant cleanup, and the existing mode/workflow
+contracts without contacting employers or running a real Codex turn.
+
+On other platforms, the existing background launcher remains available;
+foreground supervision requires Linux.
+
 ## Live workspace
 
 Pass an explicit private workspace path to view its existing records. The
@@ -135,6 +192,27 @@ Depending on the completed checks, it can offer **Retry fit assessment**,
 keeps the existing approval and document-verification gates. A completed
 application is saved as a draft; you still review and submit it yourself.
 See [the workflow guide](README_APPSERVER_WORKFLOW.md) for limits and details.
+
+## Workspace layout
+
+The Dashboard puts recent vacancies and application progress first. Sector
+charts show the top three by default; choose **View full breakdown** for every
+sector or expand **More application insights** for the funnel and yearly counts.
+
+Jobs and Applications show a readable list beside the selected record on wide
+screens. Select a company/role to inspect its details. **More filters** keeps the
+additional search controls available. Jobs can still be rejected or restored
+using the action below the detail panel in Live mode.
+
+Documents groups existing files by application. Select an application folder,
+then select one of its files to preview it beside the list. **Expand preview**
+opens the larger viewer. Unassigned files and unavailable tracker references
+remain explicitly marked; the layout does not infer document submission.
+
+**Spacing** switches between Comfortable and Compact rows. **Width** switches
+between a balanced reading width and the full available screen width. These
+view preferences are saved in this browser only. On narrower screens the list
+and detail stack vertically, and navigation keeps visible text labels on phones.
 
 ## Development
 

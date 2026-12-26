@@ -61,13 +61,23 @@ jobs:
           git fetch --quiet upstream master
 
       - name: Build triage report
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           {
             echo "_Last checked: $(date -u '+%Y-%m-%d %H:%M UTC') · [run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})_"
             echo
-            python tools/upstream_triage.py --remote upstream --branch master
+            python tools/upstream_triage.py --remote upstream --branch master \
+              --issue-body issue-body.md --run-url "$RUN_URL"
           } > report.md
           cat report.md
+
+      - name: Store full triage report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: upstream-triage-report
+          path: report.md
+          if-no-files-found: error
 
       - name: Open or update the rolling issue
         env:
@@ -83,9 +93,9 @@ jobs:
           existing=$(gh issue list --state open --search "in:title \"$title\"" \
             --json number,title --jq ".[] | select(.title==\"$title\") | .number" | head -n1)
           if [ -n "$existing" ]; then
-            gh issue edit "$existing" --body-file report.md
+            gh issue edit "$existing" --body-file issue-body.md
             echo "Updated issue #$existing"
           else
-            gh issue create --title "$title" --body-file report.md
+            gh issue create --title "$title" --body-file issue-body.md
             echo "Created a new rolling issue"
           fi

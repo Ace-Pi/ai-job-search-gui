@@ -29,6 +29,7 @@ or Codex login required.
 | Explore the interface with fictional records | [Demo quick start](tools/README_LOCAL_FRONTEND.md#quick-start) |
 | View your own saved jobs and applications | [Connect a private Live workspace](tools/README_LOCAL_FRONTEND.md#live-workspace) |
 | Run searches, ranking, and application workflows | [Enable Live workflows](tools/README_LOCAL_FRONTEND.md#live-workflows) |
+| Keep the app attached to a Linux process manager | [Foreground mode](tools/README_LOCAL_FRONTEND.md#foreground-and-process-managers-linux) |
 
 Keep personal career data in a **separate private workspace**. The GUI displays
 vacancies saved by your configured portals. See [maintenance boundaries and

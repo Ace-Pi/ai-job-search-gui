@@ -4,6 +4,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from tools.upstream_triage import ISSUE_BODY_LIMIT, issue_body
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -67,6 +70,12 @@ class UpToDateTests(TriageRepoFixture):
         result = self.run_triage()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Up to date", result.stdout)
+
+    def test_up_to_date_also_writes_an_issue_body(self):
+        self.set_upstream_to_head()
+        result = self.run_triage("--issue-body", "digest.md", "--run-url", "https://github.com/example/fork/actions/runs/1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Up to date", (self.root / "digest.md").read_text())
 
 
 class RelevanceFilterTests(TriageRepoFixture):
@@ -305,6 +314,69 @@ class MissingUpstreamRefTests(TriageRepoFixture):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("was not available", result.stdout)
 
+    def test_missing_ref_still_writes_a_bounded_issue(self):
+        result = self.run_triage("--issue-body", "digest.md", "--run-url", "https://github.com/example/fork/actions/runs/1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("was not available", (self.root / "digest.md").read_text())
+
+
+class IssueBodyTests(unittest.TestCase):
+    run_url = "https://github.com/example/fork/actions/runs/123"
+
+    def rows(self, count, unicode=False):
+        return [(f"{i:09x}", f"{i:040x}", ("修復😀" if unicode else "fix important behavior ") * 300,
+                 ["tools/" + ("界" if unicode else "x") * 500 + ".py"] * 4) for i in range(count)]
+
+    def test_large_backlog_is_bounded_and_review_candidates_come_first(self):
+        rows = self.rows(1000)
+        body = issue_body("1000 commits need review", rows, [("skip", "f" * 40, "docs", "already applied")], UPSTREAM_SLUG, self.run_url)
+        self.assertLessEqual(len(body), 65536)
+        self.assertLessEqual(len(body.encode("utf-8")), ISSUE_BODY_LIMIT)
+        self.assertIn(f"https://github.com/{UPSTREAM_SLUG}/commit/{rows[0][1]}", body)
+        self.assertLess(body.index("Worth reviewing"), body.index("Probably skip"))
+        self.assertIn("Showing 50 of 1000", body)
+        self.assertIn(self.run_url, body)
+        self.assertIn("upstream-triage-report", body)
+        self.assertNotIn("git cherry-pick", body)
+
+    def test_unicode_and_long_fields_cannot_exceed_the_byte_budget(self):
+        body = issue_body("Unicode backlog", self.rows(1000, unicode=True), [], UPSTREAM_SLUG, self.run_url)
+        self.assertLessEqual(len(body.encode("utf-8")), ISSUE_BODY_LIMIT)
+        self.assertLessEqual(len(body), 65536)
+        self.assertIn("see the full report", body)
+        self.assertIn("Probably skip (0)", body)
+        self.assertTrue(body.endswith("review and port by hand._\n"))
+
+    def test_row_budget_never_cuts_a_commit_link_or_footer(self):
+        rows = self.rows(100)
+        with patch("tools.upstream_triage.ISSUE_BODY_LIMIT", 2500):
+            body = issue_body("Backlog", rows, [], UPSTREAM_SLUG, self.run_url)
+        self.assertLessEqual(len(body.encode("utf-8")), 2500)
+        self.assertIn("Showing 1 of 100", body)
+        self.assertIn(f"/commit/{rows[0][1]})", body)
+        self.assertIn(self.run_url, body)
+
+
+class IssueBodyIntegrationTests(TriageRepoFixture):
+    def test_full_report_is_not_truncated_and_git_state_is_unchanged(self):
+        long_subject = "fix: " + "x" * 70000
+        self.write("kept.py", "print('fix')\n")
+        sha = self.commit(long_subject)
+        self.set_upstream_to_head()
+        git(self.root, "reset", "--hard", "HEAD~1")
+        before = git(self.root, "rev-parse", "HEAD")
+        result = self.run_triage("--issue-body", "digest.md", "--run-url", "https://github.com/example/fork/actions/runs/1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertGreater(len(result.stdout), 65536)
+        self.assertIn(long_subject, result.stdout)
+        self.assertIn(f"git cherry-pick {sha}", result.stdout)
+        body = (self.root / "digest.md").read_text()
+        self.assertLessEqual(len(body.encode("utf-8")), ISSUE_BODY_LIMIT)
+        self.assertIn(f"/commit/{sha}", body)
+        self.assertIn("**1** worth reviewing", body)
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), before)
+        self.assertEqual(git(self.root, "diff", "HEAD"), "")
+
 
 class WorkflowGuardTests(unittest.TestCase):
     """The workflow must no-op on the upstream template, so a template clone
@@ -332,6 +404,24 @@ class WorkflowGuardTests(unittest.TestCase):
                 sha = ref.split("@", 1)[1].split()[0]
                 self.assertRegex(sha, r"^[0-9a-f]{40}$",
                                  f"action not SHA-pinned: {ref}")
+
+    def test_monday_schedule_and_read_only_repository_permissions_are_preserved(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn('cron: "0 8 * * 1"', text)
+        self.assertIn("workflow_dispatch:", text)
+        self.assertNotIn("contents: write", text)
+        self.assertIn("persist-credentials: false", text)
+        for command in ("git merge", "git cherry-pick", "git push"):
+            self.assertNotIn(command, text)
+
+    def test_both_issue_paths_use_digest_and_full_report_is_uploaded_first(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn('--issue-body issue-body.md --run-url "$RUN_URL"', text)
+        self.assertEqual(text.count("--body-file issue-body.md"), 2)
+        self.assertNotIn("--body-file report.md", text)
+        self.assertIn("name: upstream-triage-report", text)
+        self.assertIn("path: report.md", text)
+        self.assertLess(text.index("uses: actions/upload-artifact@"), text.index("- name: Open or update"))
 
 
 if __name__ == "__main__":

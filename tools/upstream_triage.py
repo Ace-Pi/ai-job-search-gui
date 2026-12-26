@@ -3,7 +3,8 @@
 
 Emits a Markdown report that sorts the behind-list into "worth reviewing" vs
 "probably skip", so a human decides what to merge/port. It never merges,
-pushes, or edits anything - it only reads git history and prints. This is the
+pushes, or edits application code - it reads git history and prints, optionally
+writing a bounded issue digest with --issue-body. This is the
 deliberate report/act boundary: on a fork "applies cleanly" is not "correct" -
 a commit for portals the fork dropped can cherry-pick fine and still be wrong,
 and that silent-wrong case is worse than a conflict. So the report stops at
@@ -37,9 +38,54 @@ the upstream ref is unavailable, so a scheduled job degrades gracefully.
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import shlex
 import subprocess
 import sys
+
+
+# Stay below GitHub's 65,536-character ceiling even if it counts UTF-8 bytes.
+ISSUE_BODY_LIMIT = 60_000
+
+
+def issue_body(summary, review, skip, slug, run_url):
+    """Bound presentation only; classification and full-report output are unchanged."""
+    footer = (
+        "\n\nFull details and suggested commands are in the **upstream-triage-report** "
+        "artifact on the [workflow run](" + run_url + ").\n"
+        "_Monitoring only. Nothing was merged or applied; review and port by hand._\n"
+    )
+    lines = [summary, "", "Latest commits in the existing triage order; review candidates take priority."]
+    # Reserve space for the footer, section headings and omitted-row counts.
+    remaining = ISSUE_BODY_LIMIT - len(("\n".join(lines) + footer).encode("utf-8")) - 1024
+
+    def cell(value, limit):
+        value = " ".join(value.split())
+        if len(value) > limit:
+            value = value[:limit - 1] + "…"
+        return value.replace("|", "\\|").replace("`", "'")
+
+    for heading, commits, cap in (("Worth reviewing", review, 50), ("Probably skip", skip, 10)):
+        lines.extend(["", f"### {heading} ({len(commits)})", ""])
+        shown = 0
+        for short, sha, subj, detail in commits[:cap]:
+            if isinstance(detail, list):
+                detail = ", ".join(detail[:4]) or "new/shared paths"
+            row = f"- {commit_cell(short, sha, slug)} {cell(subj, 240)} — {cell(detail, 240)}"
+            size = len((row + "\n").encode("utf-8"))
+            if size > remaining:
+                break
+            lines.append(row)
+            remaining -= size
+            shown += 1
+        if not commits:
+            lines.append("_None._")
+        elif shown < len(commits):
+            lines.append(f"_Showing {shown} of {len(commits)}; see the full report for the rest._")
+    body = "\n".join(lines) + footer
+    if len(body.encode("utf-8")) > ISSUE_BODY_LIMIT:
+        raise ValueError("Issue summary metadata exceeds the size limit")
+    return body
 
 
 def _force_utf8_output() -> None:
@@ -153,7 +199,17 @@ def main() -> int:
     ap.add_argument("--remote", default="upstream")
     ap.add_argument("--branch", default="master")
     ap.add_argument("--wontport", default=".github/upstream-wontport.txt")
+    ap.add_argument("--issue-body", type=Path, help="also write a bounded issue digest here")
+    ap.add_argument("--run-url", default="", help="workflow run containing the full-report artifact")
     args = ap.parse_args()
+    if args.issue_body and not args.run_url:
+        ap.error("--issue-body requires --run-url")
+
+    def write_issue(summary, review=(), skip=()):
+        if args.issue_body:
+            args.issue_body.write_text(
+                issue_body(summary, review, skip, slug, args.run_url), encoding="utf-8"
+            )
     ref = f"{args.remote}/{args.branch}"
     slug = remote_slug(args.remote)
     wontport = load_wontport(args.wontport)
@@ -167,11 +223,13 @@ def main() -> int:
             file=sys.stderr,
         )
         print(f"_Upstream ref `{ref}` was not available when this ran._")
+        write_issue(f"_Upstream ref `{ref}` was not available when this ran._")
         return 0
 
     behind = rev_list(f"HEAD..{ref}")
     if not behind:
         print(f"Up to date with `{ref}`. Nothing to review. :white_check_mark:")
+        write_issue(f"Up to date with `{ref}`. Nothing to review. :white_check_mark:")
         _print_crossref(args.remote, args.branch)
         return 0
 
@@ -267,6 +325,7 @@ def main() -> int:
         lines.append("_None._")
 
     print("\n".join(lines))
+    write_issue(lines[0], review, skip)
     _print_crossref(args.remote, args.branch)
     return 0
 

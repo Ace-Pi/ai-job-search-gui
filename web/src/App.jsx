@@ -84,49 +84,11 @@ function Panel({ title, eyebrow, action, children, className = '' }) {
   </section>;
 }
 
-function DonutChart({ buckets }) {
-  const entries = STATUS_ORDER.map((label) => ({ label, value: buckets[label] ?? 0, color: STATUS_COLORS[label] }));
-  const total = entries.reduce((sum, entry) => sum + entry.value, 0);
-  const circumference = 2 * Math.PI * 39;
-  let offset = 0;
-  return <div className="donut-layout">
-    <svg className="donut-chart" viewBox="0 0 112 112" role="img" aria-label={`Status breakdown: ${entries.map((item) => `${item.value} ${item.label}`).join(', ')}`}>
-      <circle cx="56" cy="56" r="39" fill="none" stroke="#edf0f5" strokeWidth="14"/>
-      {entries.filter((entry) => entry.value > 0).map((entry) => {
-        const length = total ? (entry.value / total) * circumference : 0;
-        const segment = <circle key={entry.label} cx="56" cy="56" r="39" fill="none" stroke={entry.color} strokeWidth="14" strokeDasharray={`${length} ${circumference - length}`} strokeDashoffset={-offset} transform="rotate(-90 56 56)" />;
-        offset += length;
-        return segment;
-      })}
-      <text x="56" y="52" textAnchor="middle" className="donut-total">{total}</text>
-      <text x="56" y="67" textAnchor="middle" className="donut-caption">applications</text>
-    </svg>
-    <div className="legend-list">
-      {entries.map((entry) => <div className="legend-row" key={entry.label}><span className="legend-dot" style={{ background: entry.color }}/><span>{entry.label}</span><strong>{entry.value}</strong></div>)}
-    </div>
-  </div>;
-}
-
-function BarChart({ items, color = '#647fe4', ariaLabel, emptyLabel = 'No application data yet' }) {
+function BarChart({ items, color = '#126b64', ariaLabel, emptyLabel = 'No application data yet' }) {
   const rows = items.filter((item) => item.count > 0);
   if (!rows.length) return <div className="chart-empty">{emptyLabel}</div>;
-  const width = 540;
-  const height = Math.max(rows.length * 35 + 8, 72);
-  const labelWidth = 174;
-  const barWidth = width - labelWidth - 48;
   const max = Math.max(...rows.map((item) => item.count));
-  return <svg className="bar-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={ariaLabel}>
-    {rows.map((item, index) => {
-      const y = index * 35 + 6;
-      const valueWidth = Math.max(3, (item.count / max) * barWidth);
-      return <g key={item.label}>
-        <text x="0" y={y + 15} className="bar-label">{item.label.length > 25 ? `${item.label.slice(0, 22)}…` : item.label}</text>
-        <rect x={labelWidth} y={y} width={barWidth} height="18" rx="7" className="bar-track"/>
-        <rect x={labelWidth} y={y} width={valueWidth} height="18" rx="7" fill={color}/>
-        <text x={labelWidth + barWidth + 10} y={y + 14} className="bar-value">{item.count}</text>
-      </g>;
-    })}
-  </svg>;
+  return <div className="readable-bars" role="img" aria-label={ariaLabel}>{rows.map((item) => <div className="readable-bar" key={item.label}><span>{item.label}</span><div className="readable-track"><i style={{ width: `${item.count / max * 100}%`, background: color }}/></div><strong>{item.count}</strong></div>)}</div>;
 }
 
 function FunnelChart({ funnel }) {
@@ -177,64 +139,67 @@ function SourceDocumentPreview({ document, instanceId }) {
       .catch((reason) => { if (reason.name !== 'AbortError') setError(reason.message || 'Could not load this source file.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [document.id]);
+  }, [document.id, instanceId]);
 
   if (loading) return <div className="source-loading">Loading local source…</div>;
   if (error) return <div className="source-loading source-error">{error}</div>;
   return <pre className="source-preview">{source}</pre>;
 }
 
-function DocumentViewer({ document, onClose, instanceId }) {
+function DocumentViewer({ document, onClose, instanceId, inline = false, onExpand }) {
   if (!document) return null;
   const url = `/api/documents/${encodeURIComponent(document.id)}/content?instance=${encodeURIComponent(instanceId || '')}`;
-  return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-    <section className="document-viewer" role="dialog" aria-modal="true" aria-label={document.title}>
-      <header className="viewer-header"><div><div className="eyebrow">{document.extension.slice(1).toUpperCase()} preview</div><h2>{document.title}</h2><span>{document.path}</span></div><button className="icon-button" type="button" onClick={onClose} aria-label="Close document"><Icon name="close"/></button></header>
-      {document.extension === '.docx'
-        ? <div className="viewer-empty"><p>This file type can’t be previewed in the browser.</p><a className="button secondary" href={url}>Download document</a></div>
-        : document.extension === '.pdf'
-          ? <iframe key={document.id} title={document.title} src={url} className="document-frame"/>
+  const content = <section className={`document-viewer ${inline ? 'inline-viewer' : ''}`} role={inline ? 'region' : 'dialog'} aria-modal={inline ? undefined : true} aria-label={document.title}>
+    <header className="viewer-header"><div><div className="eyebrow">{document.extension.slice(1).toUpperCase()} preview</div><h2>{document.title}</h2><span>{document.path}</span></div>{inline ? <button className="button secondary" onClick={() => onExpand(document)}>Expand preview</button> : <button className="icon-button" type="button" onClick={onClose} aria-label="Close document"><Icon name="close"/></button>}</header>
+    {document.extension === '.docx'
+      ? <div className="viewer-empty"><p>This file type can’t be previewed in the browser.</p><a className="button secondary" href={url}>Download document</a></div>
+      : document.extension === '.pdf'
+        ? <iframe key={`${instanceId}:${document.id}`} title={document.title} src={url} className="document-frame"/>
         : <SourceDocumentPreview document={document} instanceId={instanceId}/>}
-    </section>
-  </div>;
+  </section>;
+  return inline ? content : <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>{content}</div>;
 }
 
 function SearchField({ value, onChange, placeholder = 'Search company, role, location…' }) {
-  return <label className="search-field"><Icon name="search" size={18}/><input value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder}/></label>;
+  return <label className="search-field"><Icon name="search" size={18}/><input aria-label={placeholder} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder}/></label>;
 }
 
 function SelectFilter({ label, value, onChange, options }) {
   return <label className="filter-select"><span>{label}</span><select value={value} onChange={(event) => onChange(event.target.value)}>{options.map(([optionValue, optionLabel]) => <option key={optionValue} value={optionValue}>{optionLabel}</option>)}</select></label>;
 }
 
-function Dashboard({ data, metrics, onNavigate, onSelectJob, onOpenDocument, onLaunchWorkflow, workflowsEnabled }) {
-  const recentJobs = data.jobs.filter((job) => job.vacancy_status.toLowerCase() !== 'rejected').sort((a, b) => String(b.posted_date || b.first_seen).localeCompare(String(a.posted_date || a.first_seen))).slice(0, 5);
-  const deadlines = data.applications.filter((app) => deadlineCategory(app.deadline) === 'upcoming' || deadlineCategory(app.deadline) === 'soon').sort((a, b) => a.deadline.localeCompare(b.deadline)).slice(0, 5);
-  const rankedPct = metrics.jobsDiscovered ? Math.round((metrics.vacanciesRanked / metrics.jobsDiscovered) * 100) : 0;
+function Dashboard({ data, metrics, onNavigate, onSelectJob, onLaunchWorkflow, workflowsEnabled }) {
+  const recentJobs = data.jobs.filter((job) => job.vacancy_status.toLowerCase() !== 'rejected').sort((a, b) => String(b.posted_date || b.first_seen).localeCompare(String(a.posted_date || a.first_seen))).slice(0, 4);
+  const deadlines = data.applications.filter((app) => ['upcoming', 'soon'].includes(deadlineCategory(app.deadline))).sort((a, b) => a.deadline.localeCompare(b.deadline)).slice(0, 4);
+  const [showSectors, setShowSectors] = useState(false);
+  const unranked = data.jobs.filter((job) => job.vacancy_status.toLowerCase() !== 'rejected' && job.rank_score == null && job.vacancy_status.toLowerCase() !== 'ranked').length;
   return <div className="view-stack">
-    <div className="welcome-row"><div><div className="eyebrow">Your workspace</div><h1>Job search overview</h1><p>A clear view of opportunities and application progress.</p></div><div className="welcome-actions"><div className="updated-label"><span className="live-dot"/>Updated {formatDate(data.generated_at.slice(0, 10))}</div><div className="workflow-action-row"><WorkflowButton action="find_jobs" onClick={onLaunchWorkflow} disabled={!workflowsEnabled}/><WorkflowButton action="rank_jobs" onClick={onLaunchWorkflow} disabled={!workflowsEnabled}/></div></div></div>
+    <div className="welcome-row"><div><h1>Your job search</h1><p>Your search at a glance, with the next useful steps in view.</p></div><div className="welcome-actions"><div className="updated-label"><span className="live-dot"/>Updated {formatDate(data.generated_at.slice(0, 10))}</div><div className="workflow-action-row"><WorkflowButton action="rank_jobs" onClick={onLaunchWorkflow} disabled={!workflowsEnabled}/><WorkflowButton action="find_jobs" className="find-jobs-button" onClick={onLaunchWorkflow} disabled={!workflowsEnabled}/></div></div></div>
     <div className="metric-grid">
-      <MetricCard label="Jobs discovered" value={metrics.jobsDiscovered} detail="Saved vacancies" icon="briefcase" tone="blue"/>
-      <MetricCard label="Vacancies ranked" value={metrics.vacanciesRanked} detail={`${rankedPct}% of saved jobs`} icon="spark" tone="violet"/>
-      <MetricCard label="Application drafts" value={metrics.drafts} detail="Not submitted" icon="file" tone="amber"/>
-      <MetricCard label="Applications sent" value={metrics.applicationsSent} detail="Drafts excluded" icon="arrow" tone="green"/>
-      <MetricCard label="Interview conversion" value={metrics.interviewConversion === null ? '—' : `${metrics.interviewConversion}%`} detail={`${metrics.funnel.interview} reached interview`} icon="check" tone="rose"/>
+      <MetricCard label="Saved jobs" value={metrics.jobsDiscovered} detail={`${metrics.vacanciesRanked} ranked`} icon="briefcase"/>
+      <MetricCard label="Drafts" value={metrics.drafts} detail="Not submitted" icon="file"/>
+      <MetricCard label="Active applications" value={metrics.statusBuckets.Active} detail="Awaiting an outcome" icon="arrow"/>
+      <MetricCard label="Applications sent" value={metrics.applicationsSent} detail="Drafts excluded" icon="check"/>
+      <MetricCard label="Interviews" value={metrics.funnel.interview} detail={metrics.interviewConversion === null ? 'None recorded' : `${metrics.interviewConversion}% of applications sent`} icon="calendar"/>
+    </div>
+    <div className="next-step"><div><strong>Pick up where you left off</strong><p>{unranked} saved {unranked === 1 ? 'vacancy has' : 'vacancies have'} no ranking. {metrics.drafts} application {metrics.drafts === 1 ? 'draft remains' : 'drafts remain'} unsubmitted.</p></div><button className="button secondary" onClick={() => onNavigate('jobs')}>Review jobs</button></div>
+    <div className="dashboard-main-grid">
+      <Panel title="Recent vacancies" action={<button className="text-button" onClick={() => onNavigate('jobs')}>See all jobs</button>}>
+        {recentJobs.length ? <div className="compact-list">{recentJobs.map((job) => <button className="compact-row" key={job.vacancy_key || job.vacancy_id} onClick={() => onSelectJob(job)}><span className="company-mark">{job.company.slice(0, 1).toUpperCase()}</span><span className="compact-copy"><strong>{job.title}</strong><small>{job.company} · {job.location || 'Location not stated'}</small></span>{job.rank_score == null ? <span className="muted">Unranked</span> : <span className="dashboard-score">{job.rank_score}<small>/100</small></span>}<Icon name="arrow" size={16}/></button>)}</div> : <EmptyState title="No current vacancies" text="Saved jobs will appear here."/>}
+      </Panel>
+      <Panel title="Application progress" action={<button className="text-button" onClick={() => onNavigate('applications')}>Open tracker</button>}>
+        <p className="progress-caption">{data.applications.length} records, including {metrics.drafts} unsubmitted drafts</p>
+        <div className="progress-strip" role="img" aria-label={`Application status: ${STATUS_ORDER.map((name) => `${name} ${metrics.statusBuckets[name]}`).join(', ')}`}>{STATUS_ORDER.filter((name) => metrics.statusBuckets[name] > 0).map((name) => <span key={name} style={{ flex: metrics.statusBuckets[name], background: STATUS_COLORS[name] }}/>)}</div>
+        <div className="progress-legend">{STATUS_ORDER.map((name) => <span key={name}><i style={{background: STATUS_COLORS[name]}}/><strong>{metrics.statusBuckets[name]}</strong> {name}</span>)}</div>
+        <div className="dashboard-deadlines"><h3>Upcoming application deadlines</h3>{deadlines.length ? deadlines.map((app) => <div className="deadline-row" key={app.application_id}><div className="compact-copy"><strong>{app.company}</strong><small>{app.role}</small></div><DeadlineLabel value={app.deadline}/></div>) : <p className="muted">No upcoming application deadlines recorded.</p>}</div>
+        {metrics.unknownStatuses.length > 0 && <div className="unknown-note">Unrecognised status: {metrics.unknownStatuses.map((item) => `${item.status} (${item.count})`).join(', ')}</div>}
+      </Panel>
     </div>
     <div className="chart-grid">
-      <Panel title="Application status" eyebrow="Pipeline"><DonutChart buckets={metrics.statusBuckets}/><div className="rate-strip"><span>Rejection rate</span><strong>{metrics.rejectionRate === null ? '—' : `${metrics.rejectionRate}%`}</strong><small>Final outcomes only</small></div>{metrics.unknownStatuses.length > 0 && <div className="unknown-note">Unrecognised status: {metrics.unknownStatuses.map((item) => `${item.status} (${item.count})`).join(', ')}</div>}</Panel>
-      <Panel title="Applications by sector" eyebrow="Submitted"><BarChart items={metrics.sectors.map((item) => ({ ...item, label: item.label }))} color="#647fe4" ariaLabel={`Applications by sector: ${metrics.sectors.map((item) => `${item.label} ${item.count}`).join(', ')}`}/></Panel>
-      <Panel title="Application channels" eyebrow="Submitted"><BarChart items={metrics.channels.map((item) => ({ ...item, label: channelLabel(item.label) }))} color="#45a990" ariaLabel={`Applications by channel: ${metrics.channels.map((item) => `${item.label} ${item.count}`).join(', ')}`}/></Panel>
-      <Panel title="Application funnel" eyebrow="Stage history"><FunnelChart funnel={metrics.funnel}/></Panel>
+      <Panel title="Applications by sector" action={metrics.sectors.length > 3 && <button className="text-button" aria-expanded={showSectors} onClick={() => setShowSectors(!showSectors)}>{showSectors ? 'Show top 3' : 'View full breakdown'}</button>}><BarChart items={showSectors ? metrics.sectors : metrics.sectors.slice(0, 3)} ariaLabel="Submitted applications by sector"/>{!showSectors && metrics.sectors.length > 3 && <p className="chart-note">Top 3 sectors shown. The full breakdown stays available.</p>}</Panel>
+      <Panel title="Application channels"><BarChart items={metrics.channels.map((item) => ({ ...item, label: channelLabel(item.label) }))} ariaLabel="Submitted applications by channel"/></Panel>
     </div>
-    {metrics.years.length > 0 && <div className="year-strip"><span>Applications by year</span>{metrics.years.map((item) => <span key={item.label} className="year-chip"><strong>{item.label}</strong>{item.count}</span>)}</div>}
-    <div className="bottom-grid">
-      <Panel title="Recent vacancies" eyebrow="Latest saved" action={<button className="text-button" onClick={() => onNavigate('jobs')}>View all <Icon name="arrow" size={15}/></button>}>
-        {recentJobs.length ? <div className="compact-list">{recentJobs.map((job) => <button className="compact-row" key={job.vacancy_id} onClick={() => onSelectJob(job)}><span className="company-mark">{job.company.slice(0, 1).toUpperCase()}</span><span className="compact-copy"><strong>{job.title}</strong><small>{job.company} · {job.location || 'Location not stated'}</small></span><FitBadge value={job.quick_fit}/><Icon name="arrow" size={15}/></button>)}</div> : <EmptyState title="No current vacancies" text="Current jobs will appear here. Rejected jobs remain under All saved jobs."/>}
-      </Panel>
-      <Panel title="Upcoming deadlines" eyebrow="Applications" action={<Icon name="calendar" size={18}/> }>
-        {deadlines.length ? <div className="compact-list">{deadlines.map((app) => <div className="deadline-row" key={app.application_id}><div className="deadline-date-box"><strong>{new Date(`${app.deadline}T00:00:00`).getDate()}</strong><span>{new Date(`${app.deadline}T00:00:00`).toLocaleString('en-GB', { month: 'short' })}</span></div><div className="compact-copy"><strong>{app.company}</strong><small>{app.role}</small></div><DeadlineLabel value={app.deadline}/></div>)}</div> : <EmptyState title="No upcoming deadlines" text="Recorded application deadlines will appear here."/>}
-      </Panel>
-    </div>
+    <details className="panel dashboard-more"><summary>More application insights</summary><div className="chart-grid"><Panel title="Application funnel"><FunnelChart funnel={metrics.funnel}/></Panel><Panel title="Recorded outcomes"><div className="fact-line"><span>Rejection rate</span><strong>{metrics.rejectionRate === null ? '—' : `${metrics.rejectionRate}%`}</strong></div><p className="chart-note">Final outcomes only.</p><div className="year-strip"><span>Applications by year</span>{metrics.years.map((item) => <span className="year-chip" key={item.label}><strong>{item.label}</strong>{item.count}</span>)}</div></Panel></div></details>
   </div>;
 }
 
@@ -242,9 +207,9 @@ function EmptyState({ title, text }) {
   return <div className="empty-state"><span className="empty-icon"><Icon name="folder" size={20}/></span><strong>{title}</strong><p>{text}</p></div>;
 }
 
-function JobsView({ data, onSelectJob, onSelectApplication, onSetDisposition, canManageJobs }) {
+function JobsView({ data, selectedJob, onSelectJob, onSelectApplication, onSetDisposition, canManageJobs, onOpenDocument, onLaunchWorkflow, workflowsEnabled }) {
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('current');
+  const [status, setStatus] = useState(() => selectedJob?.vacancy_status?.toLowerCase() === 'rejected' ? 'all' : 'current');
   const [portal, setPortal] = useState('all');
   const [fit, setFit] = useState('all');
   const [deadline, setDeadline] = useState('all');
@@ -252,6 +217,7 @@ function JobsView({ data, onSelectJob, onSelectApplication, onSetDisposition, ca
   const [sortBy, setSortBy] = useState('posted_date');
   const [descending, setDescending] = useState(true);
   const [actionKey, setActionKey] = useState('');
+  const [moreFilters, setMoreFilters] = useState(false);
   const [actionError, setActionError] = useState('');
   const portals = [...new Set(data.jobs.map((job) => job.portal).filter(Boolean))].sort();
   const statuses = [...new Set(data.jobs.map((job) => job.vacancy_status.toLowerCase()))].sort();
@@ -287,66 +253,73 @@ function JobsView({ data, onSelectJob, onSelectApplication, onSetDisposition, ca
     catch (reason) { setActionError(reason.message || 'Could not update this saved vacancy.'); }
     finally { setActionKey(''); }
   };
+  const current = filtered.find((job) => (job.vacancy_key || job.vacancy_id) === (selectedJob?.vacancy_key || selectedJob?.vacancy_id)) || filtered[0];
   return <div className="view-stack">
-    <div className="welcome-row"><div><div className="eyebrow">Opportunity library</div><h1>Jobs</h1><p>{activeCount} current vacancies{rejectedCount ? ` · ${rejectedCount} rejected` : ''}, with fit and ranking kept distinct.</p></div><div className="view-count"><strong>{filtered.length}</strong><span>shown</span></div></div>
-    <Panel title="Saved vacancies" eyebrow="Search and filter" className="table-panel">
-      <div className="filter-toolbar"><SearchField value={search} onChange={setSearch}/><SelectFilter label="Vacancy status" value={status} onChange={setStatus} options={ [['current','Current jobs'],['all','All saved jobs'], ...statuses.map((item) => [item,item.replaceAll('_',' ')])] }/><SelectFilter label="Portal" value={portal} onChange={setPortal} options={ [['all','All portals'], ...portals.map((item) => [item,item])] }/><SelectFilter label="Quick fit" value={fit} onChange={setFit} options={ [['all','All labels'],['high','High'],['medium','Medium'],['low','Low']] }/><SelectFilter label="Deadline" value={deadline} onChange={setDeadline} options={ [['all','Any deadline'],['has','Has deadline'],['soon','Due within 7 days'],['overdue','Overdue']] }/><SelectFilter label="Ranking score" value={score} onChange={setScore} options={ [['all','All jobs'],['scored','Score available'],['unscored','No score']] }/></div>
-      {actionError && <div className="notice warning-notice job-action-error" role="alert">{actionError}</div>}
-      {filtered.length ? <div className="table-scroll"><table><thead><tr><th><button onClick={() => changeSort('company')}>Company / role</button></th><th>Location</th><th>Salary</th><th><button onClick={() => changeSort('posted_date')}>Posted</button></th><th>Deadline</th><th>Portal</th><th>Vacancy status</th><th>Quick fit</th><th><button onClick={() => changeSort('rank_score')}>Rank score</button></th><th>Application</th><th>Action</th></tr></thead><tbody>{filtered.map((job) => {
-        const applications = job.application_ids.map((id) => data.applications.find((app) => app.application_id === id)).filter(Boolean);
-        const rejected = job.vacancy_status.toLowerCase() === 'rejected';
-        const pendingKey = `${job.vacancy_key}:${rejected ? 'restore' : 'reject'}`;
-        return <tr key={job.vacancy_key || job.vacancy_id} onClick={() => onSelectJob(job)} className="clickable-row"><td><strong>{job.company}</strong><small>{job.title}</small></td><td>{job.location || '—'}<small>{job.work_arrangement}</small></td><td>{job.salary || '—'}</td><td>{formatDate(job.posted_date)}</td><td><DeadlineLabel value={job.deadline}/></td><td>{job.portal || '—'}</td><td><VacancyBadge value={job.vacancy_status}/></td><td><FitBadge value={job.quick_fit}/></td><td>{job.rank_score === null ? <span className="muted">—</span> : <span className="score-value">{job.rank_score}<small>{job.rank_verdict}</small></span>}</td><td>{applications.length ? applications.map((app) => <button key={app.application_id} className="inline-status" onClick={(event) => { event.stopPropagation(); onSelectApplication(app); }}><StatusBadge value={app.application_status}/></button>) : <span className="muted">No application</span>}</td><td><button type="button" className={`text-button small job-disposition-button ${rejected ? 'restore' : ''}`} disabled={!canManageJobs || !job.vacancy_key || actionKey === pendingKey} onClick={(event) => changeDisposition(event, job)} title={canManageJobs ? (rejected ? 'Restore to current jobs' : 'Remove from current jobs') : 'Vacancy updates are available in Live mode'}>{actionKey === pendingKey ? 'Saving…' : rejected ? 'Restore' : 'Reject'}</button></td></tr>;
-      })}</tbody></table></div> : <EmptyState title="No matching jobs" text="Adjust your search or filters. Rejected jobs remain available under All saved jobs."/>}
-    </Panel>
+    <div className="welcome-row"><div><h1>Jobs</h1><p>{activeCount} current vacancies. Scan the essentials, open the detail.</p></div><div className="workflow-action-row"><WorkflowButton action="rank_jobs" onClick={onLaunchWorkflow} disabled={!workflowsEnabled}/><WorkflowButton action="find_jobs" className="find-jobs-button" onClick={onLaunchWorkflow} disabled={!workflowsEnabled}/></div></div>
+    <div className="view-tabs" aria-label="Vacancy views">{[['current',`Current jobs · ${activeCount}`],['all',`All saved · ${data.jobs.length}`],['rejected',`Rejected · ${rejectedCount}`]].map(([value,label]) => <button key={value} aria-pressed={status === value} className={status === value ? 'active' : ''} onClick={() => setStatus(value)}>{label}</button>)}</div>
+    <div className="focus-toolbar"><SearchField value={search} onChange={setSearch}/><SelectFilter label="Quick fit" value={fit} onChange={setFit} options={ [['all','All labels'],['high','High'],['medium','Medium'],['low','Low']] }/><button className="button secondary" aria-expanded={moreFilters} onClick={() => setMoreFilters(!moreFilters)}>More filters{[portal !== 'all',deadline !== 'all',score !== 'all',!['current','all','rejected'].includes(status)].filter(Boolean).length > 0 ? ' · active' : ''}</button></div>
+    {moreFilters && <div className="advanced-filters"><SelectFilter label="Vacancy status" value={status} onChange={setStatus} options={ [['current','Current jobs'],['all','All saved jobs'], ...statuses.map((item) => [item,item.replaceAll('_',' ')])] }/><SelectFilter label="Portal" value={portal} onChange={setPortal} options={ [['all','All portals'], ...portals.map((item) => [item,item])] }/><SelectFilter label="Deadline" value={deadline} onChange={setDeadline} options={ [['all','Any deadline'],['has','Has deadline'],['soon','Due within 7 days'],['overdue','Overdue']] }/><SelectFilter label="Ranking score" value={score} onChange={setScore} options={ [['all','All jobs'],['scored','Score available'],['unscored','No score']] }/><SelectFilter label="Sort by" value={sortBy} onChange={setSortBy} options={ [['posted_date','Posted date'],['company','Company'],['rank_score','Rank score']] }/><button className="button secondary" onClick={() => setDescending(!descending)}>{descending ? 'Descending ↓' : 'Ascending ↑'}</button></div>}
+    {actionError && <div className="notice warning-notice" role="alert">{actionError}</div>}
+    {filtered.length ? <div className="focus-layout">
+      <section className="focus-list panel"><div className="list-caption">{filtered.length} {filtered.length === 1 ? 'vacancy' : 'vacancies'} shown</div><div className="table-scroll"><table className="focus-table"><thead><tr><th aria-sort={sortBy === 'company' ? descending ? 'descending' : 'ascending' : 'none'}><button onClick={() => changeSort('company')}>Company / role</button></th><th>Quick fit</th><th aria-sort={sortBy === 'rank_score' ? descending ? 'descending' : 'ascending' : 'none'}><button onClick={() => changeSort('rank_score')}>Rank score{sortBy === 'rank_score' ? descending ? ' ↓' : ' ↑' : ''}</button></th></tr></thead><tbody>{filtered.map((job) => {
+        const isSelected = job === current;
+        return <tr key={job.vacancy_key || job.vacancy_id} className={isSelected ? 'selected-row' : ''}><td><button className="record-select" aria-pressed={isSelected} onClick={() => onSelectJob(job)}><span className="company-mark">{job.company.slice(0,1).toUpperCase()}</span><span className="record-copy"><strong>{job.company}</strong><span>{job.title}</span><small>{job.location || 'Location not stated'}</small></span></button></td><td><FitBadge value={job.quick_fit}/></td><td>{job.rank_score == null ? <span className="muted">Unranked</span> : <span className="score-value">{job.rank_score}<small>{job.rank_verdict}</small></span>}</td></tr>;
+      })}</tbody></table></div></section>
+      <div className="focus-detail"><JobDetails key={current.vacancy_key || current.vacancy_id} inline job={current} data={data} onSelectApplication={onSelectApplication} onOpenDocument={onOpenDocument} onLaunchWorkflow={onLaunchWorkflow} workflowsEnabled={workflowsEnabled}/><div className="disposition-row"><span>Manage saved vacancy</span><button className="button secondary" disabled={!canManageJobs || !current.vacancy_key || Boolean(actionKey)} onClick={(event) => changeDisposition(event, current)}>{actionKey ? 'Saving…' : current.vacancy_status.toLowerCase() === 'rejected' ? 'Restore to current jobs' : 'Reject vacancy'}</button></div></div>
+    </div> : <EmptyState title="No matching jobs" text="Adjust your search or filters. Rejected jobs remain available under All saved."/>}
   </div>;
 }
 
-function ApplicationsView({ data, onOpenApplication, onSelectJob, onOpenDocument }) {
+function ApplicationsView({ data, selectedApplication, onOpenApplication, onSelectJob, onOpenDocument, onLaunchWorkflow, workflowsEnabled }) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
   const [sector, setSector] = useState('all');
+  const [moreFilters, setMoreFilters] = useState(false);
   const sectors = [...new Set(data.applications.map((app) => app.sector).filter(Boolean))].sort();
   const statuses = [...new Set(data.applications.map((app) => app.application_status).filter(Boolean))].sort();
+  const counts = computeMetrics(data.applications).statusBuckets;
   const filtered = data.applications.filter((app) => {
     const query = search.trim().toLowerCase();
+    const normalized = normalizeStatus(app.application_status);
     return (!query || [app.company, app.role, app.sector, app.channel].join(' ').toLowerCase().includes(query))
-      && (status === 'all' || app.application_status.toLowerCase() === status)
+      && (status === 'all' || status === 'active' && ['Active','Interview','Offer'].includes(normalized.bucket) || status === 'closed' && normalized.bucket === 'Rejected/Closed' || normalized.canonical === status)
       && (sector === 'all' || app.sector === sector);
   });
+  const current = filtered.find((app) => app.application_id === selectedApplication?.application_id) || filtered[0];
   return <div className="view-stack">
-    <div className="welcome-row"><div><div className="eyebrow">Tracker records</div><h1>Applications</h1><p>Existing tracker entries with their recorded status and fit rating.</p></div><div className="view-count"><strong>{data.applications.length}</strong><span>records</span></div></div>
-    <Panel title="Application tracker" eyebrow="Read-only view" className="table-panel">
-      <div className="filter-toolbar"><SearchField value={search} onChange={setSearch} placeholder="Search company, role, sector…"/><SelectFilter label="Status" value={status} onChange={setStatus} options={ [['all','All statuses'], ...statuses.map((item) => [item.toLowerCase(),item])] }/><SelectFilter label="Sector" value={sector} onChange={setSector} options={ [['all','All sectors'], ...sectors.map((item) => [item,item])] }/></div>
-      {filtered.length ? <div className="table-scroll"><table><thead><tr><th>Company / role</th><th>Application status</th><th>Fit rating</th><th>Applied</th><th>Deadline</th><th>Channel</th><th>Source</th><th>Vacancy</th><th>Documents</th></tr></thead><tbody>{filtered.map((app) => {
-        const vacancy = data.jobs.find((job) => job.vacancy_id === app.vacancy_id);
-        const cv = app.documents.find((doc) => doc.explicit_tracker_reference && doc.kind.startsWith('cv_'));
-        const letter = app.documents.find((doc) => doc.explicit_tracker_reference && doc.kind.startsWith('cover_letter_'));
-        return <tr key={app.application_id} className="clickable-row" onClick={() => onOpenApplication(app)}><td><strong>{app.company}</strong><small>{app.role}{app.sector ? ` · ${app.sector}` : ''}</small></td><td><StatusBadge value={app.application_status}/></td><td>{app.fit_rating ? <span className="rating-pill">{app.fit_rating}<small>/ 100</small></span> : '—'}</td><td>{formatDate(app.date)}</td><td><DeadlineLabel value={app.deadline}/></td><td>{channelLabel(app.channel)}</td><td>{app.source && /^https?:\/\//i.test(app.source) ? <a className="source-link" href={app.source} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}>Open link <Icon name="external" size={13}/></a> : '—'}</td><td>{vacancy ? <button className="text-button small" onClick={(event) => { event.stopPropagation(); onSelectJob(vacancy); }} title={vacancy.vacancy_id}>{vacancy.vacancy_id}</button> : <span className={app.vacancy_match === 'ambiguous' ? 'warning-text' : 'muted'}>{app.vacancy_match === 'ambiguous' ? 'Ambiguous' : 'Unlinked'}</span>}</td><td><div className="document-cell">{cv && <button title={cv.title} onClick={(event) => { event.stopPropagation(); onOpenDocument(cv); }}>CV</button>}{letter && <button title={letter.title} onClick={(event) => { event.stopPropagation(); onOpenDocument(letter); }}>Letter</button>}{!cv && !letter && <span className="muted">—</span>}</div></td></tr>;
-      })}</tbody></table></div> : <EmptyState title="No matching applications" text="Your tracker has no rows matching these filters."/>}
-    </Panel>
+    <div className="welcome-row"><div><h1>Applications</h1><p>A clear record of what is drafted, sent and resolved.</p></div><span className="read-only-note">{data.applications.length} tracker records</span></div>
+    <div className="view-tabs" aria-label="Application views">{[['all',`All records · ${data.applications.length}`],['active',`Active · ${counts.Active + counts.Interview + counts.Offer}`],['drafted',`Drafts · ${counts.Drafted}`],['closed',`Closed / rejected · ${counts['Rejected/Closed']}`]].map(([value,label]) => <button key={value} className={status === value ? 'active' : ''} aria-pressed={status === value} onClick={() => setStatus(value)}>{label}</button>)}</div>
+    <div className="focus-toolbar"><SearchField value={search} onChange={setSearch} placeholder="Search company, role or sector…"/><SelectFilter label="Status" value={status} onChange={setStatus} options={ [['all','All statuses'],['active','All active stages'],['closed','Closed / rejected'],...statuses.map((item) => [normalizeStatus(item).canonical,item])] }/><button className="button secondary" aria-expanded={moreFilters} onClick={() => setMoreFilters(!moreFilters)}>More filters{sector !== 'all' ? ' · active' : ''}</button></div>
+    {moreFilters && <div className="advanced-filters"><SelectFilter label="Sector" value={sector} onChange={setSector} options={ [['all','All sectors'], ...sectors.map((item) => [item,item])] }/></div>}
+    {current ? <div className="focus-layout"><section className="panel focus-list"><div className="list-caption">{filtered.length} records shown</div><div className="table-scroll"><table className="focus-table application-focus-table"><thead><tr><th>Application</th><th>Status</th><th>Applied</th></tr></thead><tbody>{filtered.map((app) => <tr key={app.application_id} className={app === current ? 'selected-row' : ''}><td><button className="record-select" aria-pressed={app === current} onClick={() => onOpenApplication(app)}><span className="company-mark">{app.company.slice(0,1).toUpperCase()}</span><span className="record-copy"><strong>{app.company}</strong><span>{app.role}</span><small>{app.sector}</small></span></button></td><td><StatusBadge value={app.application_status}/></td><td>{normalizeStatus(app.application_status).canonical === 'drafted' ? <span className="muted">Not submitted</span> : formatDate(app.date)}</td></tr>)}</tbody></table></div></section><div className="focus-detail"><ApplicationDetails key={current.application_id} inline app={current} data={data} onSelectJob={onSelectJob} onOpenDocument={onOpenDocument} onLaunchWorkflow={onLaunchWorkflow} workflowsEnabled={workflowsEnabled}/></div></div> : <EmptyState title="No matching applications" text="Adjust your search or filters to see more records."/>}
   </div>;
 }
 
-function DocumentsView({ data, onOpenDocument, onOpenApplication }) {
+function DocumentsView({ data, onOpenDocument, onOpenApplication, instanceId }) {
   const [search, setSearch] = useState('');
-  const docs = data.documents.filter((doc) => `${doc.title} ${doc.path} ${doc.kind}`.toLowerCase().includes(search.trim().toLowerCase()));
-  const groups = data.applications.map((app) => ({ app, docs: docs.filter((doc) => doc.application_ids.includes(app.application_id)) })).filter((group) => group.docs.length);
+  const [type, setType] = useState('all');
+  const [selectedGroup, setSelectedGroup] = useState('');
+  const [selectedFile, setSelectedFile] = useState('');
+  const docs = data.documents.filter((doc) => {
+    const linkedApps = data.applications.filter((app) => doc.application_ids.includes(app.application_id));
+    const text = [doc.title,doc.path,doc.kind,...linkedApps.flatMap((app) => [app.company,app.role])].join(' ').toLowerCase();
+    return text.includes(search.trim().toLowerCase()) && (type === 'all' || type === 'pdf' && doc.extension === '.pdf' || type === 'text' && ['.txt','.md'].includes(doc.extension) || type === 'source' && !['.pdf','.txt','.md','.docx'].includes(doc.extension) || type === 'word' && doc.extension === '.docx');
+  });
+  const groups = data.applications.map((app) => ({ id: app.application_id, app, docs: docs.filter((doc) => doc.application_ids.includes(app.application_id)) })).filter((group) => group.docs.length);
   const assigned = new Set(groups.flatMap((group) => group.docs.map((doc) => doc.id)));
   const unassigned = docs.filter((doc) => !assigned.has(doc.id));
+  if (unassigned.length) groups.push({ id: 'unassigned', app: null, docs: unassigned });
+  const current = groups.find((group) => group.id === selectedGroup) || groups[0];
+  const document = current?.docs.find((doc) => doc.id === selectedFile) || current?.docs.find((doc) => doc.extension === '.pdf' && doc.kind.startsWith('cv_')) || current?.docs.find((doc) => doc.extension === '.pdf') || current?.docs[0];
   return <div className="view-stack">
-    <div className="welcome-row"><div><div className="eyebrow">Local files</div><h1>Documents</h1><p>Existing files linked by tracker references or an exact application archive folder.</p></div><div className="view-count"><strong>{data.documents.length}</strong><span>available</span></div></div>
-    <Panel title="Document library" eyebrow="Preview PDFs and source files" className="documents-panel">
-      <div className="filter-toolbar document-toolbar"><SearchField value={search} onChange={setSearch} placeholder="Search files and applications…"/><span className="read-only-note"><Icon name="check" size={15}/> Read-only browser</span></div>
-      {groups.length === 0 && unassigned.length === 0 ? <EmptyState title="No documents found" text="Only existing files are shown. Missing tracker references stay marked in the application record."/> : <div className="document-groups">
-        {groups.map(({ app, docs: appDocs }) => <section className="document-group" key={app.application_id}><div className="document-group-heading"><div><span className="eyebrow">{app.application_status}</span><h3>{app.company} <span>·</span> {app.role}</h3></div><button className="text-button" onClick={() => onOpenApplication(app)}>Application details <Icon name="arrow" size={15}/></button></div><div className="document-grid">{appDocs.map((doc) => <DocumentLink document={doc} onOpen={onOpenDocument} key={`${app.application_id}-${doc.id}`}/>)}</div></section>)}
-        {unassigned.length > 0 && <section className="document-group"><div className="document-group-heading"><div><span className="eyebrow">Association unavailable</span><h3>Unassigned / legacy files</h3></div></div><p className="group-explanation">These archive files do not have a unique tracker or application-folder match.</p><div className="document-grid">{unassigned.map((doc) => <DocumentLink document={doc} onOpen={onOpenDocument} key={doc.id}/>)}</div></section>}
-      </div>}
-    </Panel>
+    <div className="welcome-row"><div><h1>Documents</h1><p>Find the right file, grouped with its application.</p></div><span className="read-only-note"><Icon name="check" size={16}/>Read-only file library · {data.documents.length} files</span></div>
+    <div className="focus-toolbar"><SearchField value={search} onChange={setSearch} placeholder="Search documents or applications…"/><SelectFilter label="File type" value={type} onChange={setType} options={ [['all','All document types'],['pdf','PDF'],['text','Text / Markdown'],['source','Source files'],['word','Word']] }/></div>
+    {current ? <div className="focus-layout documents-focus"><section className="document-browser"><div className="browser-heading"><h2>Grouped by application</h2><span>{docs.length} files shown</span></div><div className="folder-list">{groups.map((group) => <button key={group.id} className={`application-folder ${group === current ? 'selected' : ''}`} aria-pressed={group === current} onClick={() => { setSelectedGroup(group.id); setSelectedFile(''); }}><span className="folder-mark"><Icon name="folder" size={22}/></span><span className="folder-copy"><strong>{group.app?.company || 'Unassigned / legacy files'}</strong><span>{group.app?.role || 'Files without a unique application match'}</span><small>{group.docs.length} {group.docs.length === 1 ? 'file' : 'files'}</small></span>{group.app && <StatusBadge value={group.app.application_status}/>}</button>)}</div><div className="panel selected-group-files"><div className="panel-heading"><h2>{current.app ? 'Application files' : 'Unassigned files'}</h2>{current.app && <button className="text-button" onClick={() => onOpenApplication(current.app)}>Application details</button>}</div>{!current.app && <p className="group-explanation">These files have no unique tracker or application-folder match.</p>}<div className="document-list">{current.docs.map((doc) => <div className={document?.id === doc.id ? 'selected-file' : ''} key={doc.id}><DocumentLink document={doc} onOpen={(file) => setSelectedFile(file.id)}/></div>)}</div></div><p className="group-explanation">Files are linked using existing tracker references or exact archive folders. File availability does not confirm submission.</p></section><DocumentViewer key={`${instanceId}:${document.id}`} inline document={document} instanceId={instanceId} onExpand={onOpenDocument}/></div> : <EmptyState title="No documents found" text="Try another search or document type. Missing tracker references stay marked in the application record."/>}
   </div>;
 }
 
-function DetailModal({ title, eyebrow, onClose, children }) {
+function DetailModal({ title, eyebrow, onClose, children, inline = false }) {
+  if (inline) return <section className="inline-detail panel" aria-label={title}><header className="detail-header"><div><div className="eyebrow">{eyebrow}</div><h2>{title}</h2></div></header><div className="detail-content">{children}</div></section>;
   return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
     <section className="detail-modal" role="dialog" aria-modal="true" aria-label={title}>
       <header className="detail-header"><div><div className="eyebrow">{eyebrow}</div><h2>{title}</h2></div><button className="icon-button" type="button" onClick={onClose} aria-label="Close details"><Icon name="close"/></button></header>
@@ -355,13 +328,13 @@ function DetailModal({ title, eyebrow, onClose, children }) {
   </div>;
 }
 
-function JobDetails({ job, data, onClose, onSelectApplication, onOpenDocument, onLaunchWorkflow, workflowsEnabled }) {
+function JobDetails({ job, data, onClose, onSelectApplication, onOpenDocument, onLaunchWorkflow, workflowsEnabled, inline = false }) {
   const applications = job.application_ids.map((id) => data.applications.find((app) => app.application_id === id)).filter(Boolean);
   const savedDescriptions = data.documents.filter((doc) => job.description_document_ids.includes(doc.id));
   const researchSources = Object.entries(job.research?.sources ?? {});
   const rejected = job.vacancy_status.toLowerCase() === 'rejected';
-  return <DetailModal title={job.title} eyebrow={job.company} onClose={onClose}>
-    <div className="detail-topline"><VacancyBadge value={job.vacancy_status}/><FitBadge value={job.quick_fit}/><span className="score-pill">{job.rank_score === null ? 'Not ranked' : `${job.rank_score} · ${job.rank_verdict || 'Rank score'}`}</span></div>
+  return <DetailModal inline={inline} title={job.title} eyebrow={job.company} onClose={onClose}>
+    <div className="detail-topline"><VacancyBadge value={job.vacancy_status}/><span className="labelled-fit">Quick fit <FitBadge value={job.quick_fit}/></span><span className="score-pill">Rank score: {job.rank_score === null ? 'Not ranked' : `${job.rank_score} · ${job.rank_verdict || 'Rank score'}`}</span></div>
     <div className="workflow-action-row detail-workflow-actions"><WorkflowButton action="prepare_application" onClick={(action) => onLaunchWorkflow(action, { job })} disabled={!workflowsEnabled || rejected}/></div>
     {rejected && <div className="notice warning-notice"><strong>This vacancy was rejected.</strong><span>Restore it from All saved jobs before preparing an application.</span></div>}
     <div className="detail-facts"><div><span>Location</span><strong>{job.location || 'Not stated'}</strong></div><div><span>Work arrangement</span><strong>{job.work_arrangement}</strong></div><div><span>Salary</span><strong>{job.salary || 'Not advertised'}</strong></div><div><span>Posted</span><strong>{formatDate(job.posted_date)}</strong></div><div><span>Deadline</span><strong><DeadlineLabel value={job.deadline}/></strong></div><div><span>Portal</span><strong>{job.portal || 'Not recorded'}</strong></div></div>
@@ -382,9 +355,9 @@ function DetailSection({ title, children }) {
   return <section className="detail-section"><h3>{title}</h3>{children}</section>;
 }
 
-function ApplicationDetails({ app, data, onClose, onSelectJob, onOpenDocument, onLaunchWorkflow, workflowsEnabled }) {
+function ApplicationDetails({ app, data, onClose, onSelectJob, onOpenDocument, onLaunchWorkflow, workflowsEnabled, inline = false }) {
   const vacancy = data.jobs.find((job) => job.vacancy_id === app.vacancy_id);
-  return <DetailModal title={app.role} eyebrow={app.company} onClose={onClose}>
+  return <DetailModal inline={inline} title={app.role} eyebrow={app.company} onClose={onClose}>
     <div className="detail-topline"><StatusBadge value={app.application_status}/><span className="rating-pill">{app.fit_rating || '—'}<small>{app.fit_rating ? '/ 100 suitability' : 'suitability'}</small></span></div>
     <div className="workflow-action-row detail-workflow-actions"><WorkflowButton action="interview_preparation" onClick={(action) => onLaunchWorkflow(action, { application: app })} disabled={!workflowsEnabled || !['applied', 'interview', 'offer'].includes(app.application_status.toLowerCase())}/><WorkflowButton action="record_outcome" onClick={(action) => onLaunchWorkflow(action, { application: app })} disabled={!workflowsEnabled}/></div>
     <div className="detail-facts"><div><span>Application date</span><strong>{formatDate(app.date)}</strong></div><div><span>Deadline</span><strong><DeadlineLabel value={app.deadline}/></strong></div><div><span>Sector</span><strong>{app.sector || 'Not recorded'}</strong></div><div><span>Channel</span><strong>{channelLabel(app.channel)}</strong></div><div><span>Role type</span><strong>{app.role_type || 'Not recorded'}</strong></div><div><span>Contact</span><strong>{app.contact_person || 'Not recorded'}</strong></div></div>
@@ -496,6 +469,9 @@ export default function App() {
   const [activityOpen, setActivityOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [switchingTo, setSwitchingTo] = useState('');
+  const [density, setDensity] = useState(() => { try { return localStorage.getItem('job-search-density') === 'compact' ? 'compact' : 'comfortable'; } catch { return 'comfortable'; } });
+  const [contentWidth, setContentWidth] = useState(() => { try { return localStorage.getItem('job-search-width') === 'wide' ? 'wide' : 'balanced'; } catch { return 'balanced'; } });
+  useEffect(() => { try { localStorage.setItem('job-search-density', density); localStorage.setItem('job-search-width', contentWidth); } catch { /* Preferences remain available for this session. */ } }, [density, contentWidth]);
 
   const load = async () => {
     setLoading(true);
@@ -557,7 +533,7 @@ export default function App() {
 
   const metrics = useMemo(() => data ? computeMetrics(data.applications, data.jobs) : null, [data]);
   const openApplication = (app) => { setSelectedJob(null); setSelectedApplication(app); setView('applications'); };
-  const openJob = (job) => { setSelectedApplication(null); setSelectedJob(job); };
+  const openJob = (job) => { setSelectedApplication(null); setSelectedJob(job); setView('jobs'); };
   const navigate = (nextView) => { setSelectedJob(null); setSelectedApplication(null); setView(nextView); };
   const workflowEnabled = bridgeStatus?.mode === 'live' && snapshotMatchesStatus(bridgeStatus, data)
     && bridgeStatus?.workflows_enabled === true && Boolean(actionToken);
@@ -598,28 +574,26 @@ export default function App() {
   if ((error || modeMismatch) && !data) return <div className="loading-screen error-screen"><span className="brand-mark"><Icon name="spark" size={21}/></span><strong>{modeMismatch ? 'Workspace changed' : 'Local bridge unavailable'}</strong><span>{modeMismatch || error}</span><button className="button primary" onClick={load}>Try again</button><small>{bridgeStatus?.mode ? `Backend mode: ${bridgeStatus.mode} · ${bridgeStatus.workspace_label}` : 'Start the local bridge, then reload this page.'}</small></div>;
   const activeMode = bridgeStatus?.mode || data?.mode || 'demo';
 
-  return <div className="app-shell">
+  return <div className={`app-shell density-${density} width-${contentWidth}`}>
     <aside className="sidebar">
       <div className="brand"><span className="brand-mark"><Icon name="spark" size={19}/></span><span><strong>AI Job Search</strong><small>Personal workspace</small></span></div>
-      <div className="nav-caption">WORKSPACE</div>
-      <nav aria-label="Primary navigation">{NAV.map((item) => <button key={item.id} title={item.label} aria-label={item.label} className={`nav-item ${view === item.id ? 'active' : ''}`} onClick={() => navigate(item.id)}><Icon name={item.icon} size={18}/><span>{item.label}</span>{view === item.id && <span className="nav-active-mark"/>}</button>)}</nav>
+
+      <nav aria-label="Primary navigation">{NAV.map((item) => <button key={item.id} title={item.label} aria-label={item.label} aria-current={view === item.id ? 'page' : undefined} className={`nav-item ${view === item.id ? 'active' : ''}`} onClick={() => navigate(item.id)}><Icon name={item.icon} size={18}/><span>{item.label}</span>{view === item.id && <span className="nav-active-mark"/>}</button>)}</nav>
       <div className="sidebar-bottom"><div className="read-only-card"><span className="read-only-icon"><Icon name="check" size={15}/></span><div><strong>{workflowEnabled ? 'Approval-controlled' : activeMode === 'live' ? 'Local edits available' : 'Read-only mode'}</strong><small>{workflowEnabled ? 'No submission or employer contact' : activeMode === 'live' ? 'Vacancy triage only' : 'Source files stay untouched'}</small></div></div><div className="sidebar-footer">Local data · {bridgeStatus?.workspace_label || 'Workspace status unavailable'}</div></div>
     </aside>
     <main className="main-area">
       <header className="topbar"><div className="breadcrumb"><span>Workspace</span><span>/</span><strong>{NAV.find((item) => item.id === view)?.label}</strong></div><div className="topbar-right"><ModeSelector status={bridgeStatus} onSwitchBegin={setSwitchingTo} onSwitchFailed={() => setSwitchingTo('')} onChanged={() => setLoading(true)}/><span className="system-state"><i className={`live-dot ${workflowEnabled ? '' : 'offline-dot'}`}/>{workflowEnabled ? 'Codex controller ready' : activeMode === 'demo' ? 'Workflow execution disabled' : bridgeStatus?.live_setup_complete ? 'Codex execution disabled' : 'Setup required'}</span><button className="button secondary activity-button" onClick={() => setActivityOpen(true)}>Activity</button><button className="icon-button refresh-button" title="Refresh data" onClick={load}><span className={loading ? 'refreshing' : ''}>↻</span></button></div></header>
-      <div className="page-content">
+      <div className="page-content"><div className="view-preferences"><label>Spacing <select aria-label="View spacing" value={density} onChange={(event) => setDensity(event.target.value)}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label><label>Width <select aria-label="Content width" value={contentWidth} onChange={(event) => setContentWidth(event.target.value)}><option value="balanced">Balanced</option><option value="wide">Full width</option></select></label></div>
         {modeMismatch && <div className="notice warning-notice"><strong>Workspace changed.</strong><span>{modeMismatch}</span></div>}
         {bridgeStatus?.startup_warning && <div className="notice warning-notice"><strong>Workspace setup needs attention.</strong><span>{bridgeStatus.startup_warning}</span></div>}
         {activeMode === 'live' && !bridgeStatus?.live_setup_complete && <div className="notice warning-notice"><strong>Complete setup before using Live workflows.</strong><span>Run the existing AI Job Search setup workflow, then restart with a configured private workspace and --setup-complete. No Codex workflows are available until setup passes.</span></div>}
         {data.warnings.length > 0 && <div className="notice warning-notice"><strong>Some data could not be loaded.</strong><span>{data.warnings.join(' ')}</span></div>}
         {view === 'dashboard' && <Dashboard data={data} metrics={metrics} onNavigate={navigate} onSelectJob={openJob} onOpenDocument={setSelectedDocument} onLaunchWorkflow={launchWorkflow} workflowsEnabled={workflowEnabled}/>}
-        {view === 'jobs' && <JobsView data={data} onSelectJob={openJob} onSelectApplication={openApplication} onSetDisposition={setVacancyDisposition} canManageJobs={canManageJobs}/>}
-        {view === 'applications' && <ApplicationsView data={data} onOpenApplication={openApplication} onSelectJob={openJob} onOpenDocument={setSelectedDocument}/>}
-        {view === 'documents' && <DocumentsView data={data} onOpenDocument={setSelectedDocument} onOpenApplication={openApplication}/>}
+        {view === 'jobs' && <JobsView selectedJob={selectedJob} onOpenDocument={setSelectedDocument} onLaunchWorkflow={launchWorkflow} workflowsEnabled={workflowEnabled} data={data} onSelectJob={openJob} onSelectApplication={openApplication} onSetDisposition={setVacancyDisposition} canManageJobs={canManageJobs}/>}
+        {view === 'applications' && <ApplicationsView selectedApplication={selectedApplication} onLaunchWorkflow={launchWorkflow} workflowsEnabled={workflowEnabled} data={data} onOpenApplication={openApplication} onSelectJob={openJob} onOpenDocument={setSelectedDocument}/>}
+        {view === 'documents' && <DocumentsView instanceId={bridgeStatus?.instance_id} data={data} onOpenDocument={setSelectedDocument} onOpenApplication={openApplication}/>}
       </div>
     </main>
-    {selectedJob && <JobDetails job={selectedJob} data={data} onClose={() => setSelectedJob(null)} onSelectApplication={openApplication} onOpenDocument={setSelectedDocument} onLaunchWorkflow={launchWorkflow} workflowsEnabled={workflowEnabled}/>}
-    {selectedApplication && <ApplicationDetails app={selectedApplication} data={data} onClose={() => setSelectedApplication(null)} onSelectJob={openJob} onOpenDocument={setSelectedDocument} onLaunchWorkflow={launchWorkflow} workflowsEnabled={workflowEnabled}/>}
     <DocumentViewer document={selectedDocument} onClose={() => setSelectedDocument(null)} instanceId={bridgeStatus?.instance_id}/>
     <ActionLauncher action={workflowAction?.action} target={workflowAction?.target} data={data} mode={activeMode} enabled={workflowEnabled} onClose={() => setWorkflowAction(null)} onStart={startWorkflow}/>
     <ActivityPanel open={activityOpen} onClose={() => setActivityOpen(false)} mode={activeMode} enabled={workflowEnabled} token={actionToken} instanceId={bridgeStatus?.instance_id} data={data} onRefreshData={load} onOpenDocument={setSelectedDocument} onLaunchWorkflow={launchWorkflow}/>
